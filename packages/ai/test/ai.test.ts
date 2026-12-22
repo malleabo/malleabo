@@ -312,6 +312,22 @@ it("knows a page by its name, whatever the model thinks", async () => {
   expect(await page("home", "MONTH-END please", { intent: "go", page: "(none)" })).toMatchObject({ go: "close" });
 });
 
+it("just the name of a page opens it, without asking the model", async () => {
+  for (const text of ["Month end", "month-end page", "the stock tab please"]) {
+    const { decide, asked } = scripted({}), c = openPage(paged, "home");
+    expect(await interpret({ text, catalog: c, tree: resolve(c, []).tree }, decide)).toMatchObject({ kind: "do", go: text.includes("stock") ? "stock" : "close" });
+    expect(asked).toEqual([]);
+  }
+});
+
+it("never removes something else when what they name isn't there", async () => {
+  const spread = { "(absent)": 0.31, "(that)": 0.27, menu: 0.12, rev: 0.05 }, picks = { intent: "remove", widget: "LowStock", target: spread }, c = openPage(paged, "home"), { tree } = resolve(c, []);
+  for (const last of [[], ["menu"], ["rev"]]) expect(await run("hide low items", picks, { catalog: c, tree, last })).toEqual({ kind: "cant", reason: "absent" });
+  // Naming nothing at all leads to a question, not to losing the last thing they touched.
+  expect(await run("remove please", { ...picks, widget: "missing" }, { catalog: c, tree, last: ["rev"] })).toMatchObject({ kind: "ask" });
+  expect(await run("bigger please", { ...picks, intent: "bigger", widget: "missing" }, { catalog: c, tree, last: ["rev"] })).toMatchObject({ kind: "do", ops: [{ op: "resize", id: "rev" }] });
+});
+
 it("\"it\" can be the page from the first half", async () => {
   const parts: Script = { "add extra to my sidebar": { intent: "pin", page: "extra" }, "open it": { intent: "go", page: "home" } };
   expect(await page("home", "add extra to my sidebar and open it", { intent: "pin", page: "extra" }, parts)).toMatchObject({ kind: "do", ops: [{ op: "pin", page: "extra" }], go: "extra" });

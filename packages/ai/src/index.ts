@@ -256,15 +256,17 @@ function moveOps(move: Move, node: Node, { catalog, tree }: Request): Op[] {
 /** "it", "that one", but not "this week". */
 const POINTS = /\b(it|that|those|these|them|this(?! (week|month|year|quarter|morning)))\b/i;
 
+const plainly = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
 /** The page they call by its name, if there is just one. A name is exact, so this beats a model's guess. */
 function calledPage(request: Request): string | undefined {
-  const said = ` ${request.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
-  const found = pagesOf(request).filter((p) => said.includes(` ${p.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `));
+  const said = ` ${plainly(request.text)} `;
+  const found = pagesOf(request).filter((p) => said.includes(` ${plainly(p.name)} `));
   return found.length === 1 ? found[0]!.id : undefined;
 }
 
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
-export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true })[]; missing: number; absent: number; offTopic: number } {
+export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true })[]; missing: number; absent: number; offTopic: number; /** The kind of widget they clearly name. */ named?: string } {
   const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { intent, widget, target, screen } = answers;
   const other = chance(intent, "other"), missing = chance(widget, "missing"), likely = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0), best = Math.max(0, ...Object.keys(catalog.widgets).map(likely));
   const called = calledPage(request) ?? (request.it !== undefined && POINTS.test(request.text) ? request.it : undefined);
@@ -355,6 +357,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
   const named = Math.max(0, ...page.map(({ v }) => v)), moved = (["first", "last", "bigger", "smaller"] as const).reduce((s, m) => s + chance(intent, m), 0);
   return {
     options: options.sort((a, b) => b.p - a.p),
+    ...(best >= 0.5 && { named: Object.keys(catalog.widgets).find((type) => likely(type) === best)! }),
     missing: (chance(intent, "show") + lent) * missing * (1 - named) + moved * away * missing + unlisted + (["go", "pin", "unpin"] as const).reduce((s, m) => s + chance(intent, m), 0) * noPage * (1 - fits),
     absent: chance(intent, "remove") * away,
     offTopic: other - lentOther,
@@ -401,6 +404,10 @@ async function each(request: Request, move: Move, p: number, decide: Decider): P
 
 /** Works out what a request means for this user's screen. Nothing is changed or saved. */
 export async function interpret(request: Request, decide: Decider, limits: Limits = LIMITS): Promise<Outcome> {
+  // Just the name of a page opens it. That needs no model.
+  const bare = plainly(request.text).replace(/^(the|my) /, "").replace(/ (please|pls)$/, "").replace(/ (page|tab)$/, ""), named = pagesOf(request).find((p) => plainly(p.name) === bare);
+  if (named && named.id !== request.catalog.page) return { kind: "do", label: `Open ${named.name}`, ops: [], go: named.id, p: 1 };
+
   const answers = await decide(describeState(request), questions(request)), several = answers.several?.type === "noul" ? answers.several.noul : 0;
   const whole = judge(request, answers, limits), parts = split(request.text);
 
@@ -440,9 +447,13 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
       return count > 1 && several < 0.5 && whole.kind === "ask" ? { kind: "ask", options: [change, ...whole.options] } : { kind: "do", ...change };
     }
   }
+  // "hide the goal", with no goal on this page. The rest is for requests that name nothing, so stop here.
+  const type = POINTS.test(request.text) ? undefined : readings(request, answers).named;
+  if (move && whole.kind !== "do" && type !== undefined && !request.tree.nodes.some((n) => n.type === type)) return move === "remove" ? { kind: "cant", reason: "absent" } : whole;
   // "bigger please" names nothing, so it means what they were just working on.
   const recent = request.tree.nodes.filter((n) => request.last?.includes(n.id));
-  if (move && recent.length && whole.kind !== "do" && Math.max(chance(answers.target, "(absent)"), ...request.tree.nodes.map((n) => chance(answers.target, n.id))) < 0.35) {
+  // Removing is never a guess: then they are asked which one.
+  if (move && move !== "remove" && recent.length && whole.kind !== "do" && Math.max(chance(answers.target, "(absent)"), ...request.tree.nodes.map((n) => chance(answers.target, n.id))) < 0.35) {
     const ops = recent.flatMap((n) => moveOps(move, n, request)), label = `${MOVES[move][1]} ${recent.map((n) => name(n.type, n.props, request.catalog.widgets[n.type]!)).join("; ")}`;
     return ops.length ? { kind: "do", label, ops, p: chance(answers.intent, move) } : { kind: "same", label };
   }
