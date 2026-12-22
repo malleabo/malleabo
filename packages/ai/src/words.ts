@@ -1,6 +1,7 @@
 import type { Answer, Decider, Question } from "./index.js";
 
 const INTENTS: [string, RegExp][] = [
+  ["place", /\b(next to|beside|above|below|under|swap)\b/],
   ["pin", /\b(add|put|pin)\b.*\b(sidebar|menu)\b/],
   ["unpin", /\b(remove|hide|take|drop|unpin)\b.+\b(from|out of|off)\b.*\b(sidebar|menu)\b/],
   ["dock", /\b(to|on|at) the (left|right|top|bottom)\b/],
@@ -22,10 +23,15 @@ const stems = (text: string) => new Set((text.toLowerCase().match(/[a-z]{2,}|\d+
  * build and test your setup before you choose a model. It understands "hide orders", not "I'm sick of orders".
  */
 export const matchWords: Decider = async (state, questions) => {
-  const text = typeof state === "object" && state && "request" in state ? String(state.request).toLowerCase() : "", said = stems(text);
+  const text = typeof state === "object" && state && "request" in state ? String(state.request).toLowerCase() : "", words = stems(text);
+  let said = words;
   const overlap = (about: string) => [...stems(about)].filter((w) => said.has(w)).length;
   const answer = (name: string, q: Question): Answer => {
     if (q.type === "noul") return { type: "noul", noul: name === "several" ? (/,|\band\b/.test(text) ? 0.8 : 0.1) : overlap(q.instructions.split("? ")[1] ?? "") ? 0.9 : 0.1 };
+    // "revenue next to orders": the first one moves, the second one stays.
+    const [, one = "", two = ""] = /^(.*?)\b(?:next to|beside|above|below|under|and|with)\b(.*)$/.exec(text) ?? [];
+    if (name === "mover" || name === "near") said = stems(name === "mover" ? one : two);
+    else said = words;
     const options = Object.keys(q.criteria), rule = name === "intent" ? INTENTS : name === "screen" ? SCREENS : null;
     let choice = rule?.find(([option, r]) => option in q.criteria && r.test(text))?.[0];
     if (!choice) {

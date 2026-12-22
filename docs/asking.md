@@ -163,6 +163,10 @@ Content-Type: application/json
 
 The answer is an [outcome](#outcomes), such as `{ "kind": "do", "label": "Remove refunds", "ops": [...], "p": 0.8 }`. The route saves nothing. Errors are `{ "error": "..." }`: 400 for a bad request, 401 when signed out, 422 if `version` is out of date, 429 when `allow` says no, and 502 if the model fails.
 
+## Places
+
+"Reviews first" and "move the map to the bottom" move a widget along the page. "Put revenue next to the map", "orders below the chart" and "swap the map and the reviews" place it by another one. If there is no room on that row, both move to where they fit side by side. This goes by the 12 columns of a wide screen, so it can look different on a phone.
+
 ## Sizes
 
 "Expand the orders tile" and "make it smaller" go one step, among the `sizes` you gave the widget. "Full width", "half the row" and "as small as possible" go straight there. If a widget should be able to fill the row, include `"l"` in its sizes.

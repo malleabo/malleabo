@@ -127,6 +127,19 @@ const pillsOf = (pages: readonly PageInfo[]) => { const pills = pages.filter((p)
 /** Widgets that can be on more than one side. */
 const dockable = (catalog: Catalog) => Object.entries(catalog.widgets).filter(([, def]) => (def.sides?.length ?? 0) > 1);
 
+/** Words that place one thing by another. They are exact, so there is no need to ask how. */
+const RELATIONS = {
+  swap: [/\b(swap|switch|trade|exchange)\b/i, ""],
+  above: [/\b(above|on top of|over the)\b/i, "above"],
+  below: [/\b(below|under|underneath|beneath)\b/i, "below"],
+  before: [/\b(left of|before|in front of)\b/i, "to the left of"],
+  next: [/\b(next to|beside|besides|alongside|right of|after|behind)\b/i, "next to"],
+} as const;
+type Relation = keyof typeof RELATIONS;
+/** "above everything else" and "below the rest" are the top and the bottom, not a place by another widget. */
+const BY_ALL = /\b(above|on top of|over|below|under|underneath|beneath|before|after)\s+(\w+\s+){0,2}?(everything|anything|all|rest|others?)\b/i;
+const relationIn = (text: string) => (BY_ALL.test(text) ? undefined : (Object.keys(RELATIONS) as Relation[]).find((k) => RELATIONS[k][0].test(text)));
+
 /* ---------- questions ---------- */
 
 /** Every question about one request. All are answered together, in one call. */
@@ -195,6 +208,19 @@ export function questions(request: Request): Record<string, Question> {
       instructions: `Which ${about} do they ask for?`,
       criteria: { ...Object.fromEntries(values.map((v) => [String(v), words(String(v))])), "(unsaid)": `They don't mention the ${about}` },
     };
+  const onPage = tree.nodes.filter((n) => !n.side);
+  const relation = relationIn(text);
+  if (relation && onPage.length) {
+    const nodes = Object.fromEntries(onPage.map((n) => [n.id, describe(n, catalog)]));
+    const absent = widgets.filter(([, def]) => !def.sides).flatMap(([type, def]) => variants(type, def).filter((v) => !onPage.some((n) => n.type === type && (!v.prop || n.props[v.prop] === v.value))).map((v) => [`new ${v.key}`, `Not on the screen yet. ${v.text}`]));
+    (out.intent as { criteria: Record<string, string> }).criteria.place = "Put one widget next to, above, below, before or after another widget, or let two of them trade places";
+    out.mover = {
+      type: "choice",
+      instructions: relation === "swap" ? "They want two widgets to trade places. Which one do they name first?" : "They want to place one widget by another one. Which widget should move, or be added there?",
+      criteria: { ...nodes, ...(relation !== "swap" && Object.fromEntries(absent)), "(that)": 'They point without saying which: "this", "that one", "it"', "(none)": "They don't say, or it isn't here" },
+    };
+    out.near = { type: "choice", instructions: relation === "swap" ? "They want two widgets to trade places. Which one do they name second?" : `Which widget should it go ${RELATIONS[relation][1]}?`, criteria: { ...nodes, "(none)": "They don't say, or it isn't here" } };
+  }
   const found = numbers(text);
   for (const [type, def] of widgets) {
     const listed = variants(type, def)[1]?.prop;
@@ -263,7 +289,13 @@ function show(type: string, props: Record<string, Value>, { catalog, tree, place
 const GROW = /\b(expand|enlarge|widen|stretch|grow|bigger|larger|wider|maximi[sz]e|blow up|full[- ]?(width|size|row|screen)|(whole|entire|full) (row|width))\b/i;
 const SHRINK = /\b(shrink|smaller|narrower|narrow|minimi[sz]e|collapse|compress)\b/i;
 /** A size they name outright, among those the widget has: "full width" is the largest, "half" is medium. */
-function sizeNamed(text: string, sizes: readonly Size[]): Size | undefined {
+function sizeNamed(text: string, sizes: readonly Size[], now: Size): Size | undefined {
+  const size = sizeSaid(text, sizes);
+  // "it takes up half my screen, make it smaller" doesn't ask for half.
+  return size && DOWN.test(text) && "sml".indexOf(size) >= "sml".indexOf(now) ? undefined : size;
+}
+const DOWN = /\b(down|smaller|shrink|narrower|less|too (big|wide|large|much)|tak(es|e|ing) up (too|so|half|most|all))\b/i;
+function sizeSaid(text: string, sizes: readonly Size[]): Size | undefined {
   if (/\b(full|whole|entire|all the way|across|maximum|max|maximi[sz]e|(big|wide|large) as|biggest|largest|widest)\b/i.test(text)) return sizes.at(-1);
   if (/\b(small|narrow|tiny) as|\b(smallest|narrowest|minimum|minimi[sz]e|quarter)\b/i.test(text)) return sizes[0];
   return /\bhalf\b/i.test(text) && sizes.includes("m") ? "m" : undefined;
@@ -278,7 +310,7 @@ function moveOps(move: Move, node: Node, { catalog, tree, text }: Request): Op[]
   const nodes = tree.nodes.filter((n) => !n.side);
   if (move === "first") return nodes[0]?.id === node.id ? [] : [{ op: "move", id: node.id, after: "start" }];
   if (move === "last") return nodes.at(-1)?.id === node.id ? [] : [{ op: "move", id: node.id }];
-  const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizeNamed(text, sizes) ?? sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
+  const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizeNamed(text, sizes, node.size) ?? sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
   return to && to !== node.size ? [{ op: "resize", id: node.id, size: to }] : [];
 }
 
@@ -298,22 +330,99 @@ function calledPages(request: Request): PageInfo[] {
   return pages.filter((_, i) => said.includes(` ${names[i]} `));
 }
 
+/** Which row of the 12 column grid each widget lands on. */
+function rowsOf(nodes: readonly { size: Size }[]): number[] {
+  const span = { s: 3, m: 6, l: 12 };
+  let row = 0, used = 0;
+  return nodes.map(({ size }) => {
+    if (used + span[size] > 12) { row++; used = 0; }
+    used += span[size];
+    return row;
+  });
+}
+
+/** The page with one widget beside, above or below another one. The nearest place where that is what it looks like. */
+function placedBy(rest: readonly Node[], node: Node, near: Node, relation: Exclude<Relation, "swap">): Node[] {
+  const at = rest.indexOf(near), rows = rowsOf(rest), top = rows.indexOf(rows[at]!), end = rows.lastIndexOf(rows[at]!) + 1, others = rest.filter((n) => n !== near);
+  const put = (i: number) => rest.toSpliced(i, 0, node), from = (a: number, b: number) => Array.from({ length: Math.abs(b - a) + 1 }, (_, k) => a + (b < a ? -k : k));
+  /** How many rows `node` is below `near`. */
+  const lower = (way: readonly Node[]) => { const row = rowsOf(way); return row[way.indexOf(node)]! - row[way.indexOf(near)]!; };
+  // If this one can't get there, the other one makes way.
+  if (relation === "above") return [...from(top, 0).map(put), ...from(at, others.length).map((i) => others.toSpliced(top, 0, node).toSpliced(i + 1, 0, near))].find((way) => lower(way) < 0) ?? put(top);
+  if (relation === "below") return [...from(end, rest.length).map(put), ...from(at, 0).map((i) => [...others.toSpliced(i, 0, near), node])].find((way) => lower(way) > 0) ?? put(end);
+  if (relation === "before") return [put(at), others.toSpliced(top, 0, node, near), others.toSpliced(0, 0, node, near)].find((way) => lower(way) === 0) ?? put(at);
+  const pair = (i: number) => others.toSpliced(i, 0, near, node);
+  return [put(at + 1), put(at), pair(top), pair(0)].find((way) => lower(way) === 0) ?? put(at + 1);
+}
+
+/** The fewest steps from one order to another: which id goes after which. */
+function steps(now: readonly string[], order: readonly string[]): { id: string; after: string }[] {
+  const at = [...now], out: { id: string; after: string }[] = [];
+  order.forEach((id, i) => {
+    if (at[i] === id) return;
+    // If this one belongs here because the one in its place moves further on, move that one instead.
+    const was = at.indexOf(id), instead = at[i]!, next = order.indexOf(instead);
+    if (was === i + 1 && next > i + 1 && was >= 0) {
+      at.splice(i, 1);
+      const before = order.slice(0, next).findLast((x) => at.includes(x))!;
+      at.splice(at.indexOf(before) + 1, 0, instead);
+      out.push({ id: instead, after: before });
+      return;
+    }
+    if (was >= 0) at.splice(was, 1);
+    at.splice(i, 0, id);
+    out.push({ id, after: i ? order[i - 1]! : "start" });
+  });
+  return out;
+}
+
+/** "put revenue next to the orders chart", "swap the map and the reviews". */
+function placings(request: Request, answers: Record<string, Answer>, relation: Relation, that: readonly Node[], intent: number): (Suggestion & { type: string })[] {
+  const { catalog, tree } = request, nodes = tree.nodes.filter((n) => !n.side), out: ReturnType<typeof placings> = [], [, words] = RELATIONS[relation];
+  const titleOf = (n: Pick<Node, "type" | "props">) => name(n.type, n.props, catalog.widgets[n.type]!);
+  const ids = (list: readonly Node[]) => list.map((n) => n.id), moves = (order: readonly string[], now: readonly string[]) => steps(now, order).map((step): Op => ({ op: "move", ...step }));
+  /** What a widget is about, such as "metric=revenue": a number and a chart of it are the same to the user. */
+  const about = (type: string, props: Record<string, Value>) => { const prop = variants(type, catalog.widgets[type]!)[1]?.prop; return prop && props[prop] !== undefined ? `${prop}=${props[prop]}` : undefined; };
+  const added = Object.entries(catalog.widgets).flatMap(([type, def]) => variants(type, def).map((v) => ({ type, props: (v.prop ? { [v.prop]: v.value! } : {}) as Record<string, Value>, p: chance(answers.mover, `new ${v.key}`) }))).filter((v) => v.p > 0);
+  const twin = (v: (typeof added)[number], n: Node) => { const subject = about(v.type, v.props); return subject !== undefined && subject === about(n.type, n.props); };
+
+  for (const near of nodes) {
+    const stays = chance(answers.near, near.id);
+    if (stays < 0.02) continue;
+    // Neither can be both, so what is left counts in full.
+    const left = 1 - chance(answers.mover, near.id), at = (move: number, other: number) => (move / left) * (stays / (1 - other)) * intent;
+    for (const node of nodes) {
+      if (node === near) continue;
+      const own = chance(answers.mover, node.id) + (that.includes(node) ? chance(answers.mover, "(that)") : 0) + added.filter((v) => twin(v, node)).reduce((s, v) => s + v.p, 0);
+      const p = own < 0.02 ? 0 : Math.min(at(own, chance(answers.near, node.id)), intent);
+      if (p < 0.02) continue;
+      const order = relation === "swap" ? nodes.map((n) => (n === node ? near : n === near ? node : n)) : placedBy(nodes.filter((n) => n !== node), node, near, relation);
+      out.push({ label: relation === "swap" ? `Swap ${titleOf(node)} and ${titleOf(near)}` : `Move ${titleOf(node)} ${words} ${titleOf(near)}`, ops: moves(ids(order), ids(nodes)), p, type: node.type });
+    }
+    if (relation === "swap") continue;
+    for (const v of added) {
+      // Of a number and a chart of the same thing, the likelier one speaks for both.
+      const same = added.filter((x) => x === v || (about(v.type, v.props) !== undefined && about(x.type, x.props) === about(v.type, v.props)));
+      if (nodes.some((n) => n !== near && twin(v, n)) || same.some((x) => x.p > v.p)) continue;
+      const p = Math.min(at(same.reduce((s, x) => s + x.p, 0), 0), intent), def = catalog.widgets[v.type]!, [add] = p >= 0.02 ? show(v.type, v.props, { ...request, place: "end" }, undefined) : [];
+      if (add?.op !== "insert") continue;
+      const node: Node = { id: add.id, type: v.type, size: def.sizes[0]!, props: v.props }, order = ids(placedBy(nodes, node, near, relation)), i = order.indexOf(add.id), after = i ? order[i - 1]! : "start";
+      // The new one goes in first. If the other one has to come along, it follows.
+      out.push({ label: `Show ${name(v.type, v.props, def)} ${words} ${titleOf(near)}`, ops: [{ ...add, after }, ...moves(order, ids(nodes).toSpliced(ids(nodes).indexOf(after) + 1, 0, add.id))], p, type: v.type });
+    }
+  }
+  if (relation !== "swap") return out;
+  // Swapping goes both ways, so both answers mean the same.
+  const pairs = new Map<string, (typeof out)[number]>();
+  for (const o of out) { const key = JSON.stringify(o.ops), same = pairs.get(key); if (same) same.p = Math.min(same.p + o.p, intent); else pairs.set(key, o); }
+  return [...pairs.values()];
+}
+
 /** "put stock first in my sidebar", "orders below marketing", "swap them": every place a pill could go. */
 function reorder(request: Request, answers: Record<string, Answer>, called: string[], sidebar: number): Suggestion[] {
   const pair = called.length === 2;
   const pages = pillsOf(pagesOf(request)), now = request.tree.pills ?? [], out: Suggestion[] = [], title = (id: string) => pages.find((p) => p.id === id)!.name;
-  /** The fewest pins that turn the pills into this order. */
-  const pins = (order: string[]): Op[] => {
-    const ops: Op[] = [], at = [...now];
-    order.forEach((page, i) => {
-      if (at[i] === page) return;
-      const was = at.indexOf(page);
-      if (was >= 0) at.splice(was, 1);
-      at.splice(i, 0, page);
-      ops.push({ op: "pin", page, after: i ? order[i - 1]! : "start" });
-    });
-    return ops;
-  };
+  const pins = (order: string[]): Op[] => steps(now, order).map(({ id, after }) => ({ op: "pin", page: id, after }));
   const add = (label: string, order: string[], p: number) => { if (p >= 0.02) out.push({ label, ops: pins(order), p }); };
   const spot = (name: string) => chance(answers.spot, name), order = chance(answers.intent, "order");
   // "orders below stock" names two pages and a place, whatever else it sounds like.
@@ -357,7 +466,9 @@ export function readings(request: Request & { /** The page that "it" means, in "
   const clear = page.filter(({ v }) => v >= 0.6), also = clear.flatMap(setting);
   /** "put reviews first" may sound like the order of pages. If it names no page or menu, it is about the widgets here. */
   const stray = names.length || called !== undefined || NAV.test(request.text) ? 0 : chance(intent, "order");
-  const wants = (move: Move) => chance(intent, move) + (move === resizing ? chance(intent, "show") - shows : 0) + (move === "first" || move === "last" ? stray * chance(answers.spot, move) : 0);
+  /** "orders above revenue" isn't about the top of the page, once it is clear which two they mean. */
+  const relation = answers.mover && relationIn(request.text), two = relation ? (1 - chance(answers.near, "(none)")) * (1 - chance(answers.mover, "(none)")) : 0;
+  const wants = (move: Move) => chance(intent, move) * (move === "first" || move === "last" ? 1 - 0.9 * two : 1) + (move === resizing ? chance(intent, "show") - shows : 0) + (move === "first" || move === "last" ? stray * chance(answers.spot, move) : 0);
   let unlisted = 0;
 
   for (const [type, def] of Object.entries(catalog.widgets)) {
@@ -395,12 +506,17 @@ export function readings(request: Request & { /** The page that "it" means, in "
     }
   // "that one": the last thing touched, or the only thing there is. Not if they name something: "hide the goal".
   const pointed = tree.nodes.filter((n) => last.includes(n.id)), that = pointed.length ? pointed : onPage.length === 1 ? onPage : [];
+  if (relation) {
+    // With two widgets named, it may sound like the top of the page, like showing something, or like the order of the pages.
+    const both = 1 - chance(answers.near, "(none)"), sounds = (["first", "last", "bigger", "smaller"] as const).reduce((s, m) => s + chance(intent, m), 0) + (NAV.test(request.text) || names.length > 1 ? 0 : chance(intent, "order") + chance(intent, "pin")) + (asking ? 0 : chance(intent, "show"));
+    options.push(...placings(request, answers, relation, that, chance(intent, "place") + sounds * both * 0.9));
+  }
   for (const node of tree.nodes) {
     const on = aimed(node) + (that.includes(node) && (best < 0.5 || POINTS.test(request.text)) ? chance(target, "(that)") : 0), def = catalog.widgets[node.type]!;
     // "unpaid orders at the top" is a move and a filter. With two widgets of a kind, the value says which one, so leave it.
     const sole = chance(target, node.id) >= 0.5 && likely(node.type) >= 0.5 && tree.nodes.filter((n) => n.type === node.type).length === 1 ? values(node.type, def, answers)?.props : undefined;
     const filter = Object.entries(sole ?? {}).filter(([k, v]) => v !== "all" && node.props[k] !== v);
-    const sized = sizeNamed(request.text, def.sizes) !== undefined;
+    const sized = sizeNamed(request.text, def.sizes, node.size) !== undefined;
     for (const move of Object.keys(MOVES) as Move[]) {
       if (sized && move === "smaller") continue; // "half width" ends up the same, bigger or smaller
       // "I don't need the orders tab" and "stock at the top of the sidebar" are about the pill, not the whole sidebar.

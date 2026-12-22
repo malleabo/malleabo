@@ -342,6 +342,26 @@ it("adds or removes several pills at once", async () => {
   expect(await ask("add orders to my sidebar and remove stock from it", { intent: "pin", page: "orders" }, ["stock"], parts)).toMatchObject({ ops: [{ op: "pin", page: "orders" }, { op: "unpin", page: "stock" }] });
 });
 
+it("puts one widget by another", async () => {
+  const grid = defineCatalog({ version: 1, widgets: { Kpi: catalog.widgets.Kpi, Trend: catalog.widgets.Trend, Orders: catalog.widgets.Orders, LowStock: catalog.widgets.LowStock } });
+  const k = (id: string, metric: string) => ({ id, type: "Kpi", size: "s" as const, props: { metric, days: 30 } }), m = (id: string, type: string, props: Record<string, string | number>) => ({ id, type, size: "m" as const, props });
+  // Row 1: rev, visits, chart. Row 2: orders.
+  const at = { catalog: grid, tree: { density: "comfortable" as const, nodes: [k("rev", "revenue"), k("vis", "visits"), m("chart", "Trend", { metric: "revenue", style: "line" }), m("list", "Orders", { status: "all", limit: 5 })] } };
+  const order = async (text: string, picks: Script[string], last: string[] = []) => { const out = await run(text, { intent: "place", ...picks }, { ...at, last }); return out.kind === "do" ? [out.label, propose(grid, [], out.ops, at.tree).nodes.map((n) => n.id).join(" ")] : out; };
+  expect(await order("revenue next to the orders list", { mover: "rev", near: "list" })).toEqual(["Move Key number, revenue next to orders", "vis chart list rev"]);
+  expect(await order("orders above revenue", { mover: "list", near: "rev" })).toEqual(["Move orders above Key number, revenue", "list vis chart rev"]);
+  expect(await order("revenue below visits", { mover: "rev", near: "vis" })).toEqual(["Move Key number, revenue below Key number, visits", "vis chart list rev"]); // on another row, not in the gap beside the chart
+  expect(await order("visits to the left of revenue", { mover: "vis", near: "rev" })).toEqual(["Move Key number, visits to the left of Key number, revenue", "vis rev chart list"]);
+  expect(await order("swap revenue and the orders list", { mover: "rev", near: "list" })).toEqual(["Swap Key number, revenue and orders", "list vis chart rev"]);
+  expect(await order("put it under the chart", { mover: "(that)", near: "chart" }, ["vis"])).toEqual(["Move Key number, visits below trend, revenue, line", "rev chart list vis"]);
+  expect(await order("low stock next to the orders list", { mover: "new LowStock", near: "list" })).toEqual(["Show low stock next to orders", "rev vis chart list low-stock"]);
+  // The chart's row is full, so the two go where they fit side by side.
+  expect(await order("orders list beside the chart", { mover: "list", near: "chart" })).toEqual(["Move orders next to trend, revenue, line", "chart list rev vis"]);
+  expect(await order("orders above revenue", { intent: "first", mover: "list", near: "rev", target: "rev" })).toEqual(["Move orders above Key number, revenue", "list vis chart rev"]); // sounded like the top of the page
+  for (const text of ["revenue first", "revenue above everything else", "put it below the rest", "revenue before all the others"]) expect(questions({ text, ...at })).not.toHaveProperty("mover");
+  expect(await interpret({ text: "put visits below the orders list", ...at }, matchWords)).toMatchObject({ kind: "do", label: "Move Key number, visits below orders" });
+});
+
 it("knows words about size, and jumps to a size they name", async () => {
   const sized = defineCatalog({ version: 1, widgets: { Trend: { ...catalog.widgets.Trend, sizes: ["s", "m", "l"] }, Orders: catalog.widgets.Orders } });
   const at = (size: "s" | "m" | "l") => ({ catalog: sized, tree: { density: "comfortable" as const, nodes: [{ id: "t", type: "Trend", size, props: { metric: "orders", style: "line" } }, { id: "o", type: "Orders", size: "m" as const, props: { status: "all", limit: 5 } }] } });
@@ -353,6 +373,7 @@ it("knows words about size, and jumps to a size they name", async () => {
   expect(await run("orders half width", { intent: { bigger: 0.3, smaller: 0.3 }, target: "t", widget: "Trend: orders" }, at("s"))).toMatchObject({ kind: "do", ops: [{ op: "resize", size: "m" }] });
   expect(await to("shrink the orders tile", "l", "show")).toEqual(sizes("m", "Make smaller"));
   expect(await to("orders tile as small as possible", "l", "smaller")).toEqual(sizes("s", "Make smaller"));
+  expect(await to("orders takes up half my screen, make it smaller", "m", "smaller")).toEqual(sizes("s", "Make smaller"));
   expect(await to("orders full width", "l", "bigger")).toBe("same");
   expect(await to("show the full orders trend", "s", "show")).toBe("same"); // asks to see it
 });
