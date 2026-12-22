@@ -3,6 +3,11 @@
   "version": "0.0.1",
   "description": "Model tools and routing for Malleabo",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malleabo/malleabo.git",
+    "directory": "packages/ai"
+  },
   "type": "module",
   "files": [
     "dist"

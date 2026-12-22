@@ -37,24 +37,22 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 ## Proposed, not confirmed by Andrew
 
 - MIT license (already in `LICENSE`).
-- GitHub org `malleabo` with `malleabo` (public), `cloud` (private) and `.github`. Repo private until the npm packages install cleanly.
+- Add `cloud` (private) and `.github` repos to the GitHub org. Make `malleabo` public once the npm packages install cleanly.
 - DCO sign-off, protected `main`, npm publishing from GitHub Actions.
 - Paid features: release checks across all users, demand insights, team controls, AI gateway, a small model trained from each customer's catalog.
 
 ## Known gaps
 
-- Nothing is on npm. `package.json` files have no `repository` field, and packages have no README of their own.
-- No remote yet, so the CI workflow hasn't run.
-- Availability of the GitHub org, npm scope and trademark is not confirmed.
+- Nothing is on npm, and packages have no README of their own.
+- Availability of the npm scope and trademark is not confirmed.
 
 ## Suggested order
 
-1. Push both repos to private remotes and check CI.
-2. Deploy the `website` repo to malleabo.com.
-3. A real React example app.
-4. Package READMEs and `repository` fields, then publish 0.1.0.
-5. Shared page state, such as one date range that every widget follows.
-6. Data limits and caching for screens with many widgets.
-7. Catalog search, so large apps send the model about ten widgets and not all of them.
-8. `malleabo scan`, which drafts `malleable()` wrappers from prop types.
-9. Org and device layers in the hook, then team sharing with roles.
+1. Deploy the `website` repo to malleabo.com.
+2. A real React example app.
+3. Package READMEs, then publish 0.1.0.
+4. Shared page state, such as one date range that every widget follows.
+5. Data limits and caching for screens with many widgets.
+6. Catalog search, so large apps send the model about ten widgets and not all of them.
+7. `malleabo scan`, which drafts `malleable()` wrappers from prop types.
+8. Org and device layers in the hook, then team sharing with roles.
