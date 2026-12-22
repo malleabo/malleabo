@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "check": "tsc -p packages/react/test && npm run check -w acme-example",
+    "check": "tsc -p packages/react/test && node packages/ai/test/bundles.mjs && npm run check -w acme-example",
     "example": "npm run build && npm run dev -w acme-example",
     "test": "vitest run"
   },
@@ -17,6 +17,7 @@
     "@electric-sql/pglite": "^0.3.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

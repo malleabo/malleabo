@@ -19,6 +19,11 @@ export function readAnswers(reply: unknown, questions: Record<string, Question>)
   return out;
 }
 
+/** The build should have stopped this already. If it didn't, better no answer than a key that anyone can read. */
+function onServer(name: string): void {
+  if (typeof document !== "undefined") throw new Error(`${name} needs a secret key, so it only runs on a server. In the browser, use httpAsk from @malleabo/ai.`);
+}
+
 async function post(url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
   if (!r.ok) throw new Error(`Decision model: ${r.status} ${(await r.text()).slice(0, 300)}`);
@@ -34,15 +39,18 @@ export function clef(ai: { run(model: string, input: object): Promise<unknown> }
 
 /** Cloudflare's models from any other server. */
 export function clefApi({ account, token, model = "clef-flash" }: { account: string; token: string; model?: Clef }): Decider {
+  onServer("clefApi");
   return async (state, questions) => readAnswers(await post(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/@cf/cloudflare/${model}`, { authorization: `Bearer ${token}` }, { model, state, questions }), questions);
 }
 
 /** TypeSafe's Jev. Name an exact version, because an alias can start answering differently. */
 export function jev({ key, model = "jev-1.16.0" }: { key: string; model?: string }): Decider {
+  onServer("jev");
   return async (state, questions) => readAnswers(await post("https://api.typesafe.ai/v1/systemone", { authorization: `Bearer ${key}` }, { model, state, questions }), questions);
 }
 
 /** Google's Gemini Decision. */
 export function gemini({ key, model = "gemini-decision-2" }: { key: string; model?: string }): Decider {
+  onServer("gemini");
   return async (state, questions) => readAnswers(await post("https://generativelanguage.googleapis.com/v1beta/decisions", { "x-goog-api-key": key }, { model, input: JSON.stringify(state), questions }), questions);
 }

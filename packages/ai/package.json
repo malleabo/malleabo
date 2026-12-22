@@ -1,7 +1,7 @@
 {
   "name": "@malleabo/ai",
   "version": "0.0.1",
-  "description": "Model tools and routing for Malleabo",
+  "description": "Turns what a user types into changes, with a decision model",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -16,6 +16,17 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "workerd": "./dist/server.js",
+      "worker": "./dist/server.js",
+      "edge-light": "./dist/server.js",
+      "node": "./dist/server.js",
+      "bun": "./dist/server.js",
+      "deno": "./dist/server.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/server.js"
     }
   },
   "dependencies": {

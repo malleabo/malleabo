@@ -8,6 +8,7 @@ export default defineConfig({
     // Tests run on the source, without a build.
     alias: [
       { find: /^@malleabo\/(ai|core)$/, replacement: source("$1/src/index.ts") },
+      { find: /^@malleabo\/ai\/server$/, replacement: source("ai/src/server.ts") },
       { find: /^@malleabo\/core\/(http|node)$/, replacement: source("core/src/$1.ts") },
       { find: /^@malleabo\/react$/, replacement: source("react/src/index.tsx") },
     ],

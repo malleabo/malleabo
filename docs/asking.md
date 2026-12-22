@@ -36,7 +36,32 @@ The model can't ask for a widget or value that doesn't exist, because it can onl
 | `locked` | They may not change that, such as a [locked page](pages.md) |
 | `off-topic` | Not something a screen can do, such as sending an email |
 
+## Keep your key safe
+
+The browser never talks to the model. It sends the request to your route, your server adds the key and asks the model, and only the resulting change goes back.
+
+```mermaid
+flowchart LR
+  A["Browser: httpAsk, no key"] -->|request| B["Your route: createAskHandler, has the key"]
+  B -->|questions and key| C["Decision model"]
+  C -->|answers| B
+  B -->|the change| A
+```
+
+- **Import models from `@malleabo/ai/server`, and only in server code.** In code for the browser, that import fails the build. If a page loads it anyway, it throws.
+- **Keep the token in an environment variable of your server.** Don't start its name with `NEXT_PUBLIC_`, `VITE_` or `REACT_APP_`: those are copied into the page, where anyone can read them.
+- **Give it as little power as you can.** For Clef, make a Cloudflare token with only the Workers AI permission. On Cloudflare, `clef(env.AI)` needs no token at all.
+- **Limit requests per user with `allow`.** Hiding the key doesn't stop a signed-in user, or a script with their cookie, from calling your route all day at your cost:
+
+```ts
+createAskHandler({ catalog, user, decide, allow: async (user) => (await countToday(user)) <= 200 });
+```
+
+If a token does leak, delete it in the Cloudflare dashboard and make a new one.
+
 ## Choose a model
+
+These come from `@malleabo/ai/server`, except `matchWords`, which comes from `@malleabo/ai`.
 
 All of these answer the same questions, so switching is one line:
 
@@ -115,7 +140,7 @@ const decide: Decider = async (state, questions) => {
 
 - `choice`: pick one of the `criteria`, and give a probability for each. Options in brackets, such as `(unsaid)`, mean "none of these".
 - `noul`: how likely the answer is yes, from 0 to 1.
-- Answer every question. `readAnswers(reply, questions)` checks a reply for you.
+- Answer every question. `readAnswers(reply, questions)` from `@malleabo/ai/server` checks a reply for you.
 
 ## The request itself
 

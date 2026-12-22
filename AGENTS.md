@@ -55,6 +55,7 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 
 - The questions scored 97% on development apps. The release test in `model` (`final.js`) has the latest scores.
 - Only Clef-flash has been measured. `jev` and `gemini` follow their documentation but have never been called.
+- `@malleabo/ai/server` must stay out of browser builds. Its `browser` export has no exports on purpose, and `packages/ai/test/bundles.mjs` checks that such a build fails.
 - Nothing is on npm, and packages have no README of their own.
 - Availability of the npm scope and trademark is not confirmed.
 

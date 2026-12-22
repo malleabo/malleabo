@@ -143,6 +143,11 @@ export function Dashboard({ user }: { user: string }) {
 One saves edits, the other answers requests. The handlers take web `Request`s. `toNode` runs them in Express, Fastify, Koa or plain Node, before or after `express.json()`.
 
 ```ts
+import { matchWords } from "@malleabo/ai";
+import { clefApi, createAskHandler } from "@malleabo/ai/server";
+import { createHandler } from "@malleabo/core/http";
+import { nodeRequest, toNode } from "@malleabo/core/node";
+
 // Both handlers check `user` first, so `access` only runs for someone who is signed in.
 const signedIn = (request: globalThis.Request) => session(nodeRequest<Request>(request));
 const shared = {
@@ -153,7 +158,7 @@ const shared = {
 // memoryStore forgets everything on restart. Use postgresStore, or your own DeltaStore.
 app.all("/api/malleabo", toNode(createHandler({ ...shared, app: "acme", store: memoryStore() })));
 
-// Without an account, matchWords stands in for the model. It only matches words.
+// The token stays here, on the server. Without an account, matchWords stands in for the model. It only matches words.
 const { CF_ACCOUNT, CF_TOKEN } = process.env;
 const decide = CF_ACCOUNT && CF_TOKEN ? clefApi({ account: CF_ACCOUNT, token: CF_TOKEN }) : matchWords;
 app.post("/api/ask", toNode(createAskHandler({ ...shared, decide, about: "Dashboard of a small company" })));
@@ -171,6 +176,7 @@ const handle = createAskHandler({ ...shared, decide });
 export { handle as POST };
 ```
 
+- **The model's token is a secret.** It stays in this file and never reaches the browser. [Keep your key safe](asking.md#keep-your-key-safe).
 - **`user` must come from your session.** Return `null` when signed out, and the route answers 401. `nodeRequest(request)` gives you the Express request, for `req.session` or `req.user`.
 - **Limit requests**, because each one costs a little: `allow: (user) => underLimit(user)` in `createAskHandler`. A long request such as "hide this and show that" makes several.
 - **For the store**, use `postgresStore(pool)` from `@malleabo/postgres` (run its `schema` once), or write [the four methods](reference.md#stores) for your own database. A backend in another language can follow [the save API](save-api.md).
@@ -222,6 +228,7 @@ Prepare pages, lock some, and give users a sidebar if you like: [Pages and a sid
 
 - [ ] Every data endpoint calls `access.allows`, or has its own check.
 - [ ] `user` comes from the session in both routes.
+- [ ] The model's token is only on the server, and may only use Workers AI.
 - [ ] Requests are limited per user.
 - [ ] You tried 20 to 30 requests in your users' own words, and fixed the descriptions that were misunderstood.
 - [ ] CI runs [`checkRelease`](reference.md#check-a-release), so an update can't break saved screens.

@@ -1,4 +1,5 @@
-import { clefApi, createAskHandler, matchWords } from "@malleabo/ai";
+import { matchWords } from "@malleabo/ai";
+import { clefApi, createAskHandler } from "@malleabo/ai/server";
 import { memoryStore } from "@malleabo/core";
 import { createHandler } from "@malleabo/core/http";
 import { nodeRequest, toNode } from "@malleabo/core/node";
@@ -25,7 +26,7 @@ const shared = {
 // memoryStore forgets everything on restart. Use postgresStore, or your own DeltaStore.
 app.all("/api/malleabo", toNode(createHandler({ ...shared, app: "acme", store: memoryStore() })));
 
-// Without an account, matchWords stands in for the model. It only matches words.
+// The token stays here, on the server. Without an account, matchWords stands in for the model. It only matches words.
 const { CF_ACCOUNT, CF_TOKEN } = process.env;
 const decide = CF_ACCOUNT && CF_TOKEN ? clefApi({ account: CF_ACCOUNT, token: CF_TOKEN }) : matchWords;
 app.post("/api/ask", toNode(createAskHandler({ ...shared, decide, about: "Dashboard of a small company" })));

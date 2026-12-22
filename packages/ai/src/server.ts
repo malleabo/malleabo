@@ -1,9 +1,12 @@
-/** The route that turns a user's words into a change. It holds the model's key and applies the user's access. */
+/**
+ * The server's half: the route that turns a user's words into a change, and the models behind it, which need a
+ * secret key. In a browser build, `@malleabo/ai/server` resolves to `browser.ts` instead, so the build fails.
+ */
 import { openPage, resolve, restrict, type Catalog, type Delta, type Grants } from "@malleabo/core";
-import { interpret, LIMITS, type Decider, type Limits, type Outcome } from "./index.js";
+import type { Ask } from "./ask.js";
+import { interpret, LIMITS, type Decider, type Limits } from "./index.js";
 
-/** Sends what the user typed, with their saved edits, and gets back what to do. */
-export type Ask = (input: { text: string; deltas: readonly Delta[]; last: readonly string[]; version: number; page?: string }) => Promise<Outcome>;
+export { clef, clefApi, gemini, jev, readAnswers, type Clef } from "./models.js";
 
 export interface AskHandlerOptions {
   catalog: Catalog;
@@ -63,15 +66,5 @@ export function createAskHandler({ catalog, decide, user, access, allow, about, 
       console.error(e);
       return json(502, { error: "That didn't go through. Try asking again." });
     }
-  };
-}
-
-/** Asks the route made by `createAskHandler`. Pass it to `useMalleabo` as `ask`. */
-export function httpAsk(url: string, send: typeof fetch = (...args) => fetch(...args)): Ask {
-  return async (input) => {
-    const r = await send(url, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
-    const out: unknown = await r.json().catch(() => null);
-    if (!r.ok || !record(out)) throw new Error(record(out) && typeof out.error === "string" ? out.error : `Request failed (${r.status})`);
-    return out as unknown as Outcome; // from our own route, and every op is checked again before it is applied
   };
 }

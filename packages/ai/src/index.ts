@@ -15,7 +15,7 @@ export type Question =
 export type Answer =
   | { type: "choice"; choice: string; probabilities: Record<string, number> }
   | { type: "noul"; noul: number };
-/** Answers every question about `state`, by name. `clef`, `jev` and `gemini` make one. */
+/** Answers every question about `state`, by name. `clef`, `jev` and `gemini` from `@malleabo/ai/server` make one. */
 export type Decider = (state: unknown, questions: Record<string, Question>) => Promise<Record<string, Answer>>;
 
 /* ---------- what comes back ---------- */
@@ -80,7 +80,6 @@ const MOVES = {
 } as const;
 type Move = keyof typeof MOVES;
 
-export { clef, clefApi, gemini, jev, readAnswers, type Clef } from "./models.js";
 export { matchWords } from "./words.js";
 
 const titled = (type: string, def: WidgetDef) => def.name ?? words(type);
@@ -465,4 +464,4 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
   return whole;
 }
 
-export { createAskHandler, httpAsk, type Ask, type AskHandlerOptions } from "./http.js";
+export { httpAsk, type Ask } from "./ask.js";

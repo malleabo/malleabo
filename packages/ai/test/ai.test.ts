@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { defineAccess, defineCatalog, openPage, propose, resolve, restrict, type Catalog, type Tree } from "@malleabo/core";
-import { clef, createAskHandler, describeState, httpAsk, interpret, matchWords, questions, readAnswers, type Answer, type Decider, type Question } from "../src/index.js";
+import { describeState, httpAsk, interpret, matchWords, questions, type Answer, type Decider, type Question } from "../src/index.js";
+import { clef, clefApi, createAskHandler, gemini, jev, readAnswers } from "../src/server.js";
 
 const catalog = defineCatalog({
   version: 3,
@@ -357,4 +358,14 @@ it("the ask route answers for the page the user is on, and only for pages they m
   expect(await ask({ text: "go", deltas: [], last: [], version: 3, page: "home" })).toMatchObject({ go: "stock" });
   expect(JSON.stringify(asked)).not.toMatch(/Month end/);
   await expect(ask({ text: "go", deltas: [], last: [], version: 3, page: "close" })).rejects.toThrow(/page isn't available/);
+});
+
+it("models that need a key refuse to run in a browser", () => {
+  vi.stubGlobal("document", {});
+  try {
+    for (const make of [() => clefApi({ account: "a", token: "t" }), () => jev({ key: "k" }), () => gemini({ key: "k" })]) expect(make).toThrow(/only runs on a server/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(() => clefApi({ account: "a", token: "t" })).not.toThrow();
 });

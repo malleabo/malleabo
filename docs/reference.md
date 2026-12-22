@@ -8,7 +8,8 @@
 | `@malleabo/core` | `defineCatalog`, `defineAccess`, `restrict`, `openPage`, `listPages`, `resolve`, `propose`, `checkRelease`, `browserStore`, `memoryStore` |
 | `@malleabo/core/http` | Browser: `httpStore`, `httpAccess`. Server: `createHandler` |
 | `@malleabo/core/node` | `toNode`, `nodeRequest` |
-| `@malleabo/ai` | Browser: `httpAsk`. Server: `createAskHandler`, `clef`, `clefApi`, `jev`, `gemini`, `matchWords`. Both: `interpret` |
+| `@malleabo/ai` | `httpAsk`, `matchWords`, `interpret` |
+| `@malleabo/ai/server` | Only on a server: `createAskHandler`, `clef`, `clefApi`, `jev`, `gemini`, `readAnswers` |
 | `@malleabo/postgres` | `postgresStore`, `schema`, `allUsers` |
 
 ## Catalog
