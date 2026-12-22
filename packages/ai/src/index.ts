@@ -98,9 +98,9 @@ function describe(node: Node, catalog: Catalog): string {
   return `${node.props.title && !def.props.title ? `"${node.props.title}". ` : ""}${titled(node.type, def)}: ${def.about}${shown.length ? ` (${shown.join(", ")})` : ""}`;
 }
 
-/** Words for a widget with these values, for labels: "kpi, revenue". */
-function name(type: string, props: Record<string, Value>, def: WidgetDef): string {
-  const said = choosable(def).filter(([p, spec]) => !range(spec) && typeof props[p] === "string" && props[p] !== "all").map(([p]) => words(String(props[p])));
+/** Words for a widget with these values, for labels: "kpi, revenue". `numbers` adds those too: "visits, room 2". */
+function name(type: string, props: Record<string, Value>, def: WidgetDef, numbers = false): string {
+  const said = choosable(def).filter(([p]) => (typeof props[p] === "string" && props[p] !== "all") || (numbers && typeof props[p] === "number")).map(([p]) => (typeof props[p] === "number" ? `${words(p)} ${props[p]}` : words(String(props[p]))));
   return [titled(type, def), ...said].join(", ");
 }
 
@@ -248,7 +248,7 @@ export function readings(request: Request, answers: Record<string, Answer>): { o
     if (!said) { unlisted += p; continue; }
     // If just this is on the screen already, "what they mean isn't on the screen" speaks against it.
     if (tree.nodes.some((n) => n.type === type && Object.entries(said.props).every(([k, v]) => typeof v !== "string" || n.props[k] === v))) p *= 1 - ABSENT * chance(target, "(absent)");
-    options.push({ label: `Show ${name(type, said.props, def)}`, ops: [...show(type, said.props, request, target), ...also], p: p * said.p, type, props: said.props });
+    options.push({ label: `Show ${name(type, said.props, def, true)}`, ops: [...show(type, said.props, request, target), ...also], p: p * said.p, type, props: said.props });
   }
   // A number and a chart of the same thing are one answer, not a tie. The likelier one speaks for both.
   const subject = (o: (typeof options)[number]) => { const v = variants(o.type!, catalog.widgets[o.type!]!)[1]; return v?.prop && o.props?.[v.prop] !== undefined ? `${v.prop}=${o.props[v.prop]}` : undefined; };
@@ -268,7 +268,7 @@ export function readings(request: Request, answers: Record<string, Answer>): { o
       const p = chance(intent, move) * away * likely(type), said = p >= 0.02 ? values(type, def, answers) : null, [add] = said ? show(type, said.props, { ...request, place: move === "last" ? "end" : request.place }, target) : [];
       if (!said || add?.op !== "insert") continue;
       const size = move === "bigger" ? def.sizes.at(-1) : move === "smaller" ? def.sizes[0] : undefined;
-      options.push({ label: `Show ${name(type, said.props, def)} ${where}`, ops: [{ ...add, ...(move === "first" && { after: "start" }), ...(size && { size }) }, ...also], p: p * said.p, type, props: said.props });
+      options.push({ label: `Show ${name(type, said.props, def, true)} ${where}`, ops: [{ ...add, ...(move === "first" && { after: "start" }), ...(size && { size }) }, ...also], p: p * said.p, type, props: said.props });
     }
   // "that one": the last thing touched, or the only thing there is.
   const pointed = tree.nodes.filter((n) => last.includes(n.id)), that = pointed.length ? pointed : tree.nodes.length === 1 ? tree.nodes : [];
@@ -286,7 +286,7 @@ export function readings(request: Request, answers: Record<string, Answer>): { o
     // "make it a bar chart" sets a value on the widget they point at.
     if (that.includes(node)) {
       const p = chance(intent, "show") * chance(target, "(that)"), said = p >= 0.02 ? values(node.type, def, answers) : null;
-      if (said && Object.keys(said.props).length) options.push({ label: `Change ${name(node.type, { ...node.props, ...said.props }, def)}`, ops: Object.entries(said.props).filter(([k, v]) => node.props[k] !== v).map(([prop, value]) => ({ op: "set", id: node.id, prop, value })), p: p * said.p, type: node.type, target: node.id, props: said.props });
+      if (said && Object.keys(said.props).length) options.push({ label: `Change ${name(node.type, { ...node.props, ...said.props }, def, true)}`, ops: Object.entries(said.props).filter(([k, v]) => node.props[k] !== v).map(([prop, value]) => ({ op: "set", id: node.id, prop, value })), p: p * said.p, type: node.type, target: node.id, props: said.props });
     }
   }
   for (const [k, [, label]] of Object.entries(SCREEN) as [Screen, readonly [string, string]][]) {

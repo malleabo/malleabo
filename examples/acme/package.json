@@ -1,0 +1,24 @@
+{
+  "name": "acme-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server/index.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@malleabo/ai": "0.0.1",
+    "@malleabo/core": "0.0.1",
+    "@malleabo/react": "0.0.1",
+    "express": "^5.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "tsx": "^4.20.0",
+    "vite": "^7.0.0"
+  }
+}

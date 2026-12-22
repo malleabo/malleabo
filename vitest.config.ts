@@ -1,7 +1,16 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+const source = (path: string) => fileURLToPath(new URL(`./packages/${path}`, import.meta.url));
+
 export default defineConfig({
-  resolve: { alias: { "@malleabo/ai": fileURLToPath(new URL("./packages/ai/src/index.ts", import.meta.url)), "@malleabo/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)) } },
+  resolve: {
+    // Tests run on the source, without a build.
+    alias: [
+      { find: /^@malleabo\/(ai|core)$/, replacement: source("$1/src/index.ts") },
+      { find: /^@malleabo\/core\/(http|node)$/, replacement: source("core/src/$1.ts") },
+      { find: /^@malleabo\/react$/, replacement: source("react/src/index.tsx") },
+    ],
+  },
   esbuild: { jsx: "automatic" },
 });

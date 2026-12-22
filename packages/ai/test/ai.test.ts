@@ -126,7 +126,9 @@ it("the word matcher works without a model", async () => {
   expect(await ask("hide the orders")).toMatchObject({ kind: "do", ops: [{ op: "remove", id: "orders" }] });
   expect(await ask("show low stock and hide the orders")).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock" }, { op: "remove", id: "orders" }] });
   expect(await ask("make it compact")).toMatchObject({ ops: [{ op: "density", value: "compact" }] });
-  expect((await ask("sing me a song")).kind).toBe("cant");
+  for (const text of ["sing me a song", "show the weather"]) expect((await ask(text)).kind).toBe("cant");
+  const rooms = defineCatalog({ version: 1, widgets: { Visits: { about: "Today's visits", sizes: ["s"], props: { room: [1, 2, 3] }, defaults: {} } } });
+  expect(await interpret({ text: "visits room 2", catalog: rooms, tree: { density: "comfortable", nodes: [] } }, matchWords)).toMatchObject({ label: "Show visits, room 2", ops: [{ op: "insert", type: "Visits", props: { room: 2 } }] });
 });
 
 it("changes the whole screen", async () => {

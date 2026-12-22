@@ -45,3 +45,10 @@ it("the hook shows the base UI while loading and when switched off", () => {
   expect(renderToStaticMarkup(<Page enabled />)).toContain("revenue s1 30");
   expect(renderToStaticMarkup(<Page enabled={false} />)).toContain("revenue s1 30");
 });
+
+it("leaves an optional prop out when its default is undefined", () => {
+  const Visits = (_: { room?: 1 | 2 }) => null;
+  const start = (defaults?: { room?: 1 | 2 }) => catalogFrom({ version: 1, base: [{ id: "v", type: "Visits" }] }, { Visits: malleable(Visits, { about: "Visits", sizes: ["s"], props: { room: [1, 2] }, defaults }) }).catalog.base!.nodes[0]!.props;
+  expect(start()).toEqual({ room: 1 });
+  expect(start({ room: undefined })).toEqual({});
+});

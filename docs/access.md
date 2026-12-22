@@ -8,7 +8,9 @@ Different users may have different widgets, or different values of one widget. Y
 // access.ts, on the server
 import { defineAccess } from "@malleabo/core";
 
-export const access = defineAccess(catalog, (user) => ({
+interface User { id: string; role: string } // your own user object, whatever it looks like
+
+export const access = defineAccess<User>(catalog, (user) => ({
   Orders: true,
   Payroll: user.role === "finance",
   Kpi: { metric: user.role === "packer" ? ["orders", "refunds"] : true },
@@ -21,6 +23,8 @@ export const access = defineAccess(catalog, (user) => ({
 - **A widget you leave out is not allowed**, so a new widget stays hidden until you add it here.
 - A name or value that isn't in the catalog throws, because a misspelled limit would limit nothing.
 
+`user` here is your own user object. That differs from `user` in the handlers, which returns only an id.
+
 ## Guard your data. This is the real lock.
 
 ```ts
@@ -32,6 +36,7 @@ Anyone can change what runs in their own browser, so everything else on this pag
 
 - Pass every prop the request uses. A limited prop you don't pass is refused.
 - Pass values as the catalog has them: `30`, not `"30"`.
+- It answers `false` both for "not allowed" and "no such value".
 - `allows` knows about widgets and values, not rows. "Only their own orders" stays in your query.
 - **Limit every widget that shows the same data.** If `Kpi` hides revenue but `TrendChart` doesn't, revenue is not hidden. Malleabo can't tell that two widgets share data.
 
@@ -42,7 +47,7 @@ Add `access` to the route you already have:
 ```ts
 const handle = createHandler({
   catalog, store, app: "shop",
-  user: async (request) => (await getSession(request))?.userId ?? null,
+  user: async (request) => (await getSession(request))?.userId ?? null, // null: answers 401, and `access` isn't called
   access: async (request) => access.manifest(await getUser(request)),
 });
 ```
@@ -50,13 +55,15 @@ const handle = createHandler({
 The route then refuses edits the user isn't allowed to make, and answers `GET ?access=1` with this user's manifest. In the browser:
 
 ```tsx
+import { httpAccess, httpStore } from "@malleabo/core/http";
+
 const store = httpStore("/api/malleabo");
 const access = httpAccess("/api/malleabo"); // create both once, outside the component
 
 const ui = useMalleabo({ catalog, store, access, app: "shop", user });
 ```
 
-You can also pass the manifest itself, for example from server-rendered props: `access={session?.access}`. Nothing is shown while it is missing or if it can't be loaded.
+You can also pass the manifest itself, for example from server-rendered props: `useMalleabo({ ..., access: session?.access })`. Nothing is shown while it is missing or if it can't be loaded.
 
 Call `ui.reload()` after someone's role changes. Until then their screen is out of date, but your server already refuses.
 
@@ -67,7 +74,7 @@ Call `ui.reload()` after someone's role changes. Until then their screen is out 
 
 ## Asking
 
-Pass the same rule to `createAskHandler`. The model is only ever offered what this user may have, so it can't suggest anything else, and the names of hidden widgets are never sent to it. See [asking.md](asking.md).
+Pass the same rule to `createAskHandler`. The model is only ever offered what this user may have, so it can't suggest anything else, and hidden widgets and values are never sent to it. The one exception is what you write yourself: a widget's `about` is sent to everyone who may have that widget, so [describe values in `meanings`](asking.md#describe-widgets-well).
 
 **Names can leak.** Your JavaScript contains every widget's name and description. If a name is itself secret, leave that widget out of the build that role receives.
 

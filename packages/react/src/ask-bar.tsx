@@ -25,6 +25,8 @@ export function AskBar({ ui, placeholder = "Ask to change this screen", classNam
   const [text, setText] = useState(""), [asked, setAsked] = useState(""), [outcome, setOutcome] = useState<Outcome | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
   const type = (value: string) => {
     setText(value);
+    setOutcome(null); // the last reply says nothing about what is being typed now
+    setNote("");
     if (live) ui.preview(value);
   };
   const run = async (action: () => Promise<Outcome | string>) => {

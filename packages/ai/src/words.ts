@@ -10,7 +10,8 @@ const INTENTS: [string, RegExp][] = [
   ["show", /./],
 ];
 const SCREENS: [string, RegExp][] = [["compact", /compact|tighter/], ["roomy", /roomier/], ["undo", /undo|go back/], ["clear", /clear|start over/], ["other", /./]];
-const stems = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []).map((w) => w.replace(/(ies|s)$/, "")));
+const COMMON = new Set("the an and or of to in on at is are was for me my our we us it its this that show see want need how what which who with no not all one".split(" "));
+const stems = (text: string) => new Set((text.toLowerCase().match(/[a-z]{2,}|\d+/g) ?? []).filter((w) => !COMMON.has(w)).map((w) => w.replace(/(ies|s)$/, "")));
 
 /**
  * A stand-in for a decision model that only matches words. It needs no account and costs nothing, so you can

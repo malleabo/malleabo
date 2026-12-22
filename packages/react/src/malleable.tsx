@@ -13,6 +13,10 @@ export interface MalleableOptions<P> {
   sizes: readonly Size[];
   /** Props a user may change, and the values allowed. */
   props?: Editable<P>;
+  /**
+   * Values for a widget whose props don't say. Otherwise a list's first value, or the lowest number. Use
+   * `undefined` to leave an optional prop out, as in { room: undefined }.
+   */
   defaults?: Partial<P>;
   /** What the values mean, such as { metric: { aov: "Average order value" } }. The AI only sees those the user may have. */
   meanings?: { [K in keyof P]?: Record<string, string> };
@@ -29,7 +33,7 @@ export function malleable<P extends object>(Widget: ComponentType<P>, options: M
   if (both) throw new Error(`${both} can't be both fixed and editable`);
   const defaults: Record<string, Value> = {};
   for (const [name, spec] of Object.entries(props) as [string, any][])
-    defaults[name] = (options.defaults as Record<string, Value> | undefined)?.[name] ?? (Array.isArray(spec) ? spec[0] : "min" in spec ? spec.min : "");
+    if (!(options.defaults && Object.hasOwn(options.defaults, name) && (options.defaults as Record<string, unknown>)[name] === undefined)) defaults[name] = (options.defaults as Record<string, Value> | undefined)?.[name] ?? (Array.isArray(spec) ? spec[0] : "min" in spec ? spec.min : "");
   const Wrapped = (p: P) => <Widget {...p} />;
   return Object.assign(Wrapped, { malleable: { ...(name && { name }), about, sizes, props: props as WidgetDef["props"], defaults, fixed, ...(meanings && { meanings: meanings as WidgetDef["meanings"] }) } });
 }

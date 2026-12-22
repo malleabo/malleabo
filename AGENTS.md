@@ -29,7 +29,8 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 9. Access fails closed: a missing, unknown or odd grant allows less, never more. The manifest is for a good experience; `allows()` in the data endpoint is the lock.
 10. A restricted catalog replays edits on the full one and hides the rest at the end, so an edit placed next to a hidden widget still works.
 11. The model only picks from options that code wrote. Never let it write ops, ids or values.
-12. Changing a question in `packages/ai` changes accuracy. Measure with `bench.js` in the `model` repo: tune on `dev`, and look at `test` once at the end.
+12. `examples/acme` is the code in `docs/guide.md`. Change them together.
+13. Changing a question in `packages/ai` changes accuracy. Measure with `bench.js` in the `model` repo: tune on `dev`, and look at `test` once at the end.
 
 ## Decided
 
@@ -50,9 +51,8 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 
 ## Known gaps
 
-- The final questions scored 97% on development apps. The hidden apps and the shop were last scored on an earlier version (94% and 66%), and need a rerun. Longer requests and lists haven't been scored at all.
+- The questions scored 97% on development apps. The release test in `model` (`final.js`) has the latest scores.
 - Only Clef-flash has been measured. `jev` and `gemini` follow their documentation but have never been called.
-- "Unpaid orders at the top" moves the list without filtering it.
 - Nothing is on npm, and packages have no README of their own.
 - Availability of the npm scope and trademark is not confirmed.
 

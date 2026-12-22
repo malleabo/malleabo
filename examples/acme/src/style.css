@@ -1,0 +1,14 @@
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; }
+main { min-height: 100vh; box-sizing: border-box; padding: 24px; background: #fff; color: #1c2230; --card: #f2f4f8; --line: #cfd6e4; }
+main[data-theme="dark"] { background: #12151d; color: #eef1f8; --card: #1e2430; --line: #3a4356; }
+h1, h3, p { margin: 0 0 8px; }
+/* Surface places the cards and the gaps between them, so cards need no outer margin. */
+.card { height: 100%; box-sizing: border-box; padding: 16px; border-radius: 12px; background: var(--card); }
+.card b { font-size: 30px; }
+.card p { display: flex; justify-content: space-between; margin: 0; }
+.ask { margin-bottom: 16px; }
+.ask form { display: flex; gap: 8px; }
+.ask input { flex: 1; min-width: 0; }
+.ask input, .ask button, main > p button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; }
+.ask [data-ask-reply] { min-height: 24px; margin: 8px 0; }
+.ask [data-ask-options] { display: flex; flex-wrap: wrap; gap: 8px; }

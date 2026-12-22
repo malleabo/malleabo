@@ -4,11 +4,13 @@
   "type": "module",
   "license": "MIT",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "examples/*"
   ],
   "scripts": {
     "build": "tsc -b",
-    "check": "tsc -p packages/react/test",
+    "check": "tsc -p packages/react/test && npm run check -w acme-example",
+    "example": "npm run build && npm run dev -w acme-example",
     "test": "vitest run"
   },
   "devDependencies": {

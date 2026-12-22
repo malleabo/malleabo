@@ -14,39 +14,26 @@ The model can't ask for a widget or value that doesn't exist, because it can onl
 
 ## Set it up
 
-On your server:
+[The guide](guide.md) shows the route and the page. In short: `createAskHandler` on your server, `httpAsk` in the browser, and `<AskBar ui={ui} />` or your own box.
 
-```ts
-// app/api/ask/route.ts
-import { clefApi, createAskHandler } from "@malleabo/ai";
+Users see a change **while they type**, before they press Enter. A preview saves nothing, and pressing Enter reuses its answer. Turn previews off with `<AskBar live={false}>`.
 
-const handle = createAskHandler({
-  catalog,
-  about: "Dashboard of an online shop",
-  decide: clefApi({ account: process.env.CF_ACCOUNT!, token: process.env.CF_TOKEN! }),
-  user: async (request) => (await getSession(request))?.userId ?? null,
-  access: async (request) => access.manifest(await getUser(request)), // if you use access rules
-});
-export { handle as POST };
-```
+## Outcomes
 
-In the browser:
-
-```tsx
-const ask = httpAsk("/api/ask"); // create it once, like the store
-
-const ui = useMalleabo({ catalog, store, ask, app: "shop", user });
-const outcome = await ui.ask(text);
-```
-
-`ui.ask` makes and saves the change when it is clear. Show the user the outcome:
+`ui.ask(text)` returns one of these. `AskBar` handles them all, and `says(outcome)` turns one into a sentence.
 
 | `outcome.kind` | What happened | What to show |
 | --- | --- | --- |
 | `do` | Done and saved | `outcome.label`. If `outcome.unsure` is set, name the parts that weren't clear. |
 | `ask` | Nothing yet | `outcome.options` as buttons. Each calls `ui.choose(option, text)`. |
 | `same` | It was like that already | Say so |
-| `cant` | Nothing | `missing`: your app doesn't have it. `off-topic`: not something a screen can do. |
+| `cant` | Nothing | See `outcome.reason` |
+
+| `reason` | Meaning |
+| --- | --- |
+| `missing` | Your app, or this user's part of it, doesn't have that |
+| `absent` | They want something gone that isn't on their screen |
+| `off-topic` | Not something a screen can do, such as sending an email |
 
 ## Choose a model
 
@@ -57,23 +44,100 @@ All of these answer the same questions, so switching is one line:
 | Clef-flash | `clefApi({ account, token })`, or `clef(env.AI)` on Cloudflare | Cloudflare | $0.038 |
 | Jev | `jev({ key })` | TypeSafe | $0.042 |
 | Gemini Decision 2 | `gemini({ key })` | Google | $0.10 |
-| Your own | Any function of type `Decider` | Anywhere | |
+| `matchWords` | `matchWords` | In your code | Free |
+| Your own | [A function](#write-your-own) | Anywhere | |
 
-Prices are from December 2026. One request uses about 1,700 tokens for an app with eight widgets, so 1,000 requests to Clef-flash cost about $0.07. Only Clef-flash has been measured. The confidence limits are set for it, so test them before you use another model, and pass your own as `limits`.
+`matchWords` isn't a model. It compares the request with the words in your catalog, so it misses what a model would get, and sometimes picks the wrong widget. Use it to build and test without an account, and don't tune your descriptions for it. Prices are from December 2026. One request uses about 1,700 tokens for an app with eight widgets, so 1,000 requests to Clef-flash cost about $0.07. Only Clef-flash has been measured. For Cloudflare you need an account ID and an API token that may use Workers AI. A preview is a request too, so count on about three per change.
 
 The model's company receives what the user types, and the names, descriptions and settings of the widgets offered to them. It never receives your data.
 
+## How sure is sure
+
+Each option gets a probability. `limits` decides what to do with the best one:
+
+| Best option | What happens | Default |
+| --- | --- | --- |
+| At least `limits.act` | It is done | 0.37 |
+| At least `limits.ask` | It is offered as a suggestion | 0.15 |
+| Less | `cant` | |
+
+0.37 looks low, but it is spread over dozens of options and several questions. It came from tests with Clef-flash. If two widgets on the screen fit about as well, the user is asked which one, whatever the limits are. Raise `act` if a wrong change would be a nuisance, and test the limits again if you use another model.
+
 ## Describe widgets well
 
-The model goes by your words, so `about` matters more than anything else. Say what someone would look here for:
+The model goes by your words, so this matters more than anything else. Say what someone would look here for.
 
-- Weak: "One big number"
-- Good: "One number: money coming in, how many orders, visitors, or the share of visitors who buy"
+```ts
+Stat: malleable(Stat, {
+  name: "Key number",
+  about: "One big number, compared with last month",
+  props: { metric: ["revenue", "aov"] },
+  meanings: { metric: {
+    revenue: "Money coming in, sales",
+    aov: "How much people spend per order",
+  } },
+  sizes: ["s"],
+}),
+```
 
-List a widget's most telling prop first, such as `metric` or `status`. Each of its values becomes a choice of its own.
+- **List a widget's most telling prop first**, such as `metric` or `status`. Each of its values becomes an option of its own.
+- **Put what a value shows in `meanings`, not in `about`.** `about` is sent for everyone who may have the widget. If it says "revenue", the model sees that word even for users who may not have revenue. Meanings are only sent for values the user may have.
+
+## Settings for the whole page
+
+```ts
+settings: {
+  theme: { about: "color theme", values: ["light", "dark"] },
+  period: { about: "time period", values: ["30 days", "7 days", "90 days"] },
+}
+```
+
+"Make it dark" now works, and so does "visits, last 90 days". Read the choices from `ui.tree.settings` and do with them what you like. They aren't covered by access rules.
+
+## Write your own
+
+A `Decider` takes a state and some questions, and answers each question:
+
+```ts
+import type { Decider } from "@malleabo/ai";
+
+const decide: Decider = async (state, questions) => {
+  // state:     { app: "Dashboard of a shop", request: "hide refunds" }
+  // questions: { intent: { type: "choice", instructions: "What should happen...", criteria: { show: "...", remove: "..." } },
+  //              several: { type: "noul", instructions: "Does the user ask for two or more..." } }
+  return {
+    intent: { type: "choice", choice: "remove", probabilities: { remove: 0.9, show: 0.1 } },
+    several: { type: "noul", noul: 0.05 },
+  };
+};
+```
+
+- `choice`: pick one of the `criteria`, and give a probability for each. Options in brackets, such as `(unsaid)`, mean "none of these".
+- `noul`: how likely the answer is yes, from 0 to 1.
+- Answer every question. `readAnswers(reply, questions)` checks a reply for you.
+
+## The request itself
+
+`httpAsk` sends this to your route. You need it to test with `curl`, or to write the route in another language:
+
+```http
+POST /api/ask
+Content-Type: application/json
+
+{ "text": "hide refunds", "deltas": [], "last": [], "version": 1 }
+```
+
+| Field | What it is |
+| --- | --- |
+| `text` | What the user typed, up to 500 characters |
+| `deltas` | Their saved edits, as `GET /api/malleabo` returns them |
+| `last` | Ids of the widgets the last change touched, so "make that bigger" works. May be empty. |
+| `version` | Your catalog's `version` |
+
+The answer is an [outcome](#outcomes), such as `{ "kind": "do", "label": "Remove refunds", "ops": [...], "p": 0.8 }`. The route saves nothing. Errors are `{ "error": "..." }`: 400 for a bad request, 401 when signed out, 422 if `version` is out of date, 429 when `allow` says no, and 502 if the model fails.
 
 ## Limits
 
 - It can't fill in free text, such as a title.
 - It handles up to four changes in one request.
-- A move and a filter in one phrase ("unpaid orders at the top") only does the move.
+- It has been tested in English only.
