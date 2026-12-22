@@ -191,7 +191,7 @@ let shownIn: HTMLElement;
 async function bar(ask: Ask, store = memoryStore()) {
   function Live() {
     ui = useMalleabo({ catalog, store, ask, app: "shop", user: "ana", pause: 10 });
-    return <AskBar ui={ui} />;
+    return <AskBar ui={ui} live />;
   }
   shownIn = document.createElement("div");
   await act(async () => root.unmount());
@@ -218,6 +218,24 @@ it("previews while typing, saves nothing until asked, and then doesn't ask the m
   expect([ids(), ui.previewing, (await store.list({ app: "shop", user: "ana" })).length]).toEqual([["ab"], null, 1]);
   await act(async () => void (await ui.ask("show ab").catch(() => {})));
   expect(ask).toHaveBeenCalledTimes(2); // the screen has changed, so the old answer no longer counts
+});
+
+it("the ask bar doesn't ask while typing unless told to", async () => {
+  const ask = vi.fn<Ask>(async () => add("a"));
+  function Quiet() {
+    ui = useMalleabo({ catalog, store, ask, app: "shop", user: "ana", pause: 10 });
+    return <AskBar ui={ui} />;
+  }
+  const store = memoryStore(), page = document.createElement("div");
+  await act(async () => root.unmount());
+  root = createRoot(page);
+  await act(async () => root.render(<Quiet />));
+  const input = page.querySelector("input")!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "show a"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await sleep(30);
+  expect(ask).not.toHaveBeenCalled();
+  await act(async () => void page.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect([ask.mock.calls.length, ids()]).toEqual([1, ["a"]]);
 });
 
 it("an answer that comes late doesn't replace the preview of what was typed since", async () => {

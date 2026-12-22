@@ -16,12 +16,12 @@ export interface AskBarProps {
   ui: MalleaboUI;
   placeholder?: string;
   className?: string;
-  /** Show changes while the user types. Each pause in typing is a request to your model. Defaults to true. */
+  /** Show changes while the user types. Each pause in typing is a request to your model, so it costs about three times as much. Defaults to false. */
   live?: boolean;
 }
 
-/** A box to type in, with previews, suggestions and undo. It has no styles of its own: use `className` and the `data-` attributes. */
-export function AskBar({ ui, placeholder = "Ask to change this screen", className, live = true }: AskBarProps) {
+/** A box to type in, with suggestions and undo. It has no styles of its own: use `className` and the `data-` attributes. */
+export function AskBar({ ui, placeholder = "Ask to change this screen", className, live = false }: AskBarProps) {
   const [text, setText] = useState(""), [asked, setAsked] = useState(""), [outcome, setOutcome] = useState<Outcome | null>(null), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
   const type = (value: string) => {
     setText(value);

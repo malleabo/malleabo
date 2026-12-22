@@ -54,7 +54,7 @@ function Dashboard({ user, storeId }) {
 }
 ```
 
-A user types "last 90 days, and make it smaller", and sees it happen as they type. The catalog becomes multiple-choice questions, and a decision model picks the answers. It can't invent a widget, and it is never offered what the user may not have.
+A user types "last 90 days, and make it smaller", and the screen changes. The catalog becomes multiple-choice questions, and a decision model picks the answers. It can't invent a widget, and it is never offered what the user may not have.
 
 ## Work on Malleabo
 

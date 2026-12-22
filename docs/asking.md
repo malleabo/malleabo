@@ -16,7 +16,7 @@ The model can't ask for a widget or value that doesn't exist, because it can onl
 
 [The guide](guide.md) shows the route and the page. In short: `createAskHandler` on your server, `httpAsk` in the browser, and `<AskBar ui={ui} />` or your own box.
 
-Users see a change **while they type**, before they press Enter. A preview saves nothing, and pressing Enter reuses its answer. Turn previews off with `<AskBar live={false}>`.
+**Optional: show changes while the user types.** `<AskBar ui={ui} live />` previews a change at each pause in typing, and saves it on Enter. Each pause is a request to the model, so it costs about three times as much. It is off by default.
 
 ## Outcomes
 
@@ -47,7 +47,7 @@ All of these answer the same questions, so switching is one line:
 | `matchWords` | `matchWords` | In your code | Free |
 | Your own | [A function](#write-your-own) | Anywhere | |
 
-`matchWords` isn't a model. It compares the request with the words in your catalog, so it misses what a model would get, and sometimes picks the wrong widget. Use it to build and test without an account, and don't tune your descriptions for it. Prices are from December 2026. One request uses about 1,700 tokens for an app with eight widgets, so 1,000 requests to Clef-flash cost about $0.07. Only Clef-flash has been measured. For Cloudflare you need an account ID and an API token that may use Workers AI. A preview is a request too, so count on about three per change.
+`matchWords` isn't a model. It compares the request with the words in your catalog, so it misses what a model would get, and sometimes picks the wrong widget. Use it to build and test without an account, and don't tune your descriptions for it. Prices are from December 2026. One request uses about 1,700 tokens for an app with eight widgets, so 1,000 requests to Clef-flash cost about $0.07. Only Clef-flash has been measured. For Cloudflare you need an account ID and an API token that may use Workers AI.
 
 The model's company receives what the user types, and the names, descriptions and settings of the widgets offered to them. It never receives your data.
 

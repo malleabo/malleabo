@@ -35,7 +35,7 @@ flowchart LR
 
 1. The **catalog** lists the widgets users may have and what they may change.
 2. When a user types, your server turns the catalog into multiple-choice questions, and the model picks answers. Code turns those into **ops**, such as "insert this widget".
-3. The browser shows the change. If the user keeps it, it is saved as a **delta**: a small JSON list of ops.
+3. The browser makes the change and saves it as a **delta**: a small JSON list of ops.
 4. On each visit, the user's deltas are replayed over your current screen. Your own updates still reach everyone.
 
 Your components, API and data stay as they are.
@@ -127,7 +127,7 @@ export function Dashboard({ user }: { user: string }) {
 }
 ```
 
-`Surface` replaces the markup that placed your widgets. It draws a 12-column grid, and adapts to phones. `AskBar` is a plain box with previews, suggestions and undo. It has no styles, so give it a `className`, or [write your own](reference.md#write-your-own-ask-box).
+`Surface` replaces the markup that placed your widgets. It draws a 12-column grid, and adapts to phones. `AskBar` is a plain box with suggestions and undo. It has no styles, so give it a `className`, or [write your own](reference.md#write-your-own-ask-box).
 
 **Move your layout over.** `Surface` now places the widgets, so:
 
@@ -172,7 +172,7 @@ export { handle as POST };
 ```
 
 - **`user` must come from your session.** Return `null` when signed out, and the route answers 401. `nodeRequest(request)` gives you the Express request, for `req.session` or `req.user`.
-- **Limit requests**, because each one costs a little: `allow: (user) => underLimit(user)` in `createAskHandler`. With live previews, count on about three calls per request.
+- **Limit requests**, because each one costs a little: `allow: (user) => underLimit(user)` in `createAskHandler`. A long request such as "hide this and show that" makes several.
 - **For the store**, use `postgresStore(pool)` from `@malleabo/postgres` (run its `schema` once), or write [the four methods](reference.md#stores) for your own database. A backend in another language can follow [the save API](save-api.md).
 
 ## 4. Say who may have what

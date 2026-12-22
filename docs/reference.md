@@ -59,7 +59,7 @@ It returns:
 | `ready` | True once edits and access have loaded |
 | `error`, `reload()` | Why loading failed, or `null`, and a way to try again |
 | `ask(text)` | Works out a request and saves it if it is clear. Returns an [outcome](asking.md#outcomes). Rejects if the server can't be reached or refuses. |
-| `preview(text)` | Shows what a request would do. Call it on every keystroke, and with `""` to stop. |
+| `preview(text)` | Optional: shows what a request would do. Call it on every keystroke, and with `""` to stop. It asks the model at each pause. |
 | `previewing` | The outcome on show, or `null` |
 | `choose(option, text)` | Does one of the suggestions |
 | `commit(ops, why)` | Makes a change from your own buttons or drag and drop. Rejects if it isn't allowed. |
@@ -86,7 +86,7 @@ Sizes `s`, `m` and `l` take 3, 6 and 12 of 12 columns. Every widget sits in a `<
 | --- | --- |
 | `ui` | What `useMalleabo` returned |
 | `placeholder`, `className` | As usual |
-| `live` | `false` turns previews off, and saves model requests |
+| `live` | Shows changes while the user types. Costs about three times as many model requests. Defaults to `false`. |
 
 It has no styles. To style it, use:
 
@@ -117,8 +117,8 @@ function MyAskBox({ ui }: { ui: MalleaboUI }) {
         setReply((error as Error).message);
       }
     }}>
-      <input value={text} onChange={(e) => { setText(e.target.value); ui.preview(e.target.value); }} />
-      <p role="status">{ui.previewing ? says(ui.previewing) : reply}</p>
+      <input value={text} onChange={(e) => setText(e.target.value)} />
+      <p role="status">{reply}</p>
     </form>
   );
 }
