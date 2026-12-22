@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { defineAccess, defineCatalog, propose, restrict, type Catalog, type Tree } from "@malleabo/core";
-import { clef, createAskHandler, httpAsk, interpret, matchWords, questions, readAnswers, type Answer, type Decider, type Question } from "../src/index.js";
+import { clef, createAskHandler, describeState, httpAsk, interpret, matchWords, questions, readAnswers, type Answer, type Decider, type Question } from "../src/index.js";
 
 const catalog = defineCatalog({
   version: 3,
@@ -129,6 +129,17 @@ it("the word matcher works without a model", async () => {
   for (const text of ["sing me a song", "show the weather"]) expect((await ask(text)).kind).toBe("cant");
   const rooms = defineCatalog({ version: 1, widgets: { Visits: { about: "Today's visits", sizes: ["s"], props: { room: [1, 2, 3] }, defaults: {} } } });
   expect(await interpret({ text: "visits room 2", catalog: rooms, tree: { density: "comfortable", nodes: [] } }, matchWords)).toMatchObject({ label: "Show visits, room 2", ops: [{ op: "insert", type: "Visits", props: { room: 2 } }] });
+});
+
+it("tells the model what changed last only if the user points, and otherwise takes a bare request to mean it", async () => {
+  const at = (text: string) => describeState({ text, catalog, tree, last: ["revs"] });
+  for (const text of ["make that bigger", "remove it", "move this down"]) expect(at(text)).toHaveProperty("last changed");
+  for (const text of ["put orders first", "bigger", "sales this week"]) expect(at(text)).not.toHaveProperty("last changed");
+  const spread = { rev: 0.15, revs: 0.1, orders: 0.15, "(that)": 0.2 };
+  expect(await run("bigger please", { intent: "bigger", target: spread }, { last: ["revs"] })).toMatchObject({ kind: "do", ops: [{ op: "resize", id: "revs", size: "l" }] });
+  expect(await run("bigger please", { intent: "bigger", target: spread })).toMatchObject({ kind: "ask" });
+  expect(await run("remove revenue", { intent: "remove", target: { rev: 0.5, revs: 0.45 } }, { last: ["orders"] })).toMatchObject({ kind: "ask" });
+  expect(await run("show stock and put it first", { intent: "show", several: 0.9 }, { script: { "show stock": { intent: "show", widget: "LowStock" }, "put it first": { intent: "first", target: "(that)" } } })).toMatchObject({ kind: "do", ops: [{ op: "insert", id: "low-stock" }, { op: "move", id: "low-stock", after: "start" }] });
 });
 
 it("changes the whole screen", async () => {

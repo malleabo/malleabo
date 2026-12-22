@@ -306,9 +306,13 @@ export function readings(request: Request, answers: Record<string, Answer>): { o
   };
 }
 
+/** "it", "that one", but not "this week". */
+const POINTS = /\b(it|that|those|these|them|this(?! (week|month|year|quarter|morning)))\b/i;
+
 /** What the questions are about. */
 export function describeState({ text, tree, catalog, about, last = [] }: Request, whole?: string) {
-  const touched = tree.nodes.filter((n) => last.includes(n.id)).map((n) => describe(n, catalog));
+  // Only when they point at something. Otherwise it draws the model to this widget even if they name another.
+  const touched = !POINTS.test(text) ? [] : tree.nodes.filter((n) => last.includes(n.id)).map((n) => describe(n, catalog));
   return { ...(about && { app: about }), ...(touched.length && { "last changed": touched }), ...(whole && { "part of": whole }), request: text };
 }
 
@@ -347,11 +351,15 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
   if (list && parts.length > 1 && parts.length <= 4) {
     const heard = await Promise.all(parts.map((text) => decide(describeState({ ...request, text }, request.text), questions({ ...request, text }))));
     const done: Suggestion[] = [], unsure: string[] = [];
-    let { tree } = request;
+    let { tree, last } = request;
     heard.forEach((a, i) => {
-      const one = judge({ ...request, text: parts[i]!, tree }, a, limits);
-      if (one.kind === "do" && !one.undo) { done.push(one); tree = propose(request.catalog, [], one.ops, tree); }
-      else if (one.kind !== "same") unsure.push(parts[i]!);
+      const one = judge({ ...request, text: parts[i]!, tree, last }, a, limits);
+      if (one.kind === "do" && !one.undo) {
+        done.push(one);
+        const now = one.ops.flatMap((op) => ("id" in op && op.op !== "remove" ? [op.id] : []));
+        if (now.length) last = now; // "show reviews and make them bigger"
+        tree = propose(request.catalog, [], one.ops, tree);
+      } else if (one.kind !== "same") unsure.push(parts[i]!);
     });
     // If the parts make no sense on their own, the "and" probably wasn't a list.
     if (done.length && (done.length > 1 || whole.kind !== "do"))
@@ -366,6 +374,12 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
       // They may have meant one or all of them, so offer both.
       return count > 1 && several < 0.5 && whole.kind === "ask" ? { kind: "ask", options: [change, ...whole.options] } : { kind: "do", ...change };
     }
+  }
+  // "bigger please" names nothing, so it means what they were just working on.
+  const recent = request.tree.nodes.filter((n) => request.last?.includes(n.id));
+  if (move && recent.length && whole.kind !== "do" && Math.max(chance(answers.target, "(absent)"), ...request.tree.nodes.map((n) => chance(answers.target, n.id))) < 0.35) {
+    const ops = recent.flatMap((n) => moveOps(move, n, request)), label = `${MOVES[move][1]} ${recent.map((n) => name(n.type, n.props, request.catalog.widgets[n.type]!)).join("; ")}`;
+    return ops.length ? { kind: "do", label, ops, p: chance(answers.intent, move) } : { kind: "same", label };
   }
   // "make that bigger", with nothing to point at.
   if (move && request.tree.nodes.length > 1 && whole.kind === "cant" && chance(answers.target, "(absent)") < 0.5) {
