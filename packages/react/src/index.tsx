@@ -249,11 +249,16 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
     if (!enabled) throw new Error("Customizing is switched off.");
     const seen = JSON.stringify([text, latest.current.map((d) => [d.id, d.off])]), was = heard.current;
     if (was?.scope === scope && was.catalog === mine && was.seen === seen) return was.answer;
-    const answer = listen({ text, deltas: latest.current, last: last.current?.scope === scope ? last.current.ids : [], version: mine.version, ...(mine.page !== undefined && { page: mine.page }) });
+    const answer = listen({ text, deltas: latest.current, last: last.current?.scope === scope ? last.current.ids : [], version: mine.version, ...(mine.page !== undefined && { page: mine.page }) }, { catalog: mine, tree });
     heard.current = { scope, catalog: mine, seen, answer };
     answer.catch(() => { if (heard.current?.answer === answer) heard.current = null; });
     return answer;
-  }, [listen, enabled, scope, mine]);
+  }, [listen, enabled, scope, mine, tree]);
+
+  // A model in the browser reads the options of a page before the first request on it.
+  const screen = useRef(tree);
+  screen.current = tree;
+  useEffect(() => { if (ready && enabled) listen?.prepare?.({ catalog: mine, tree: screen.current }); }, [listen, mine, ready, enabled]);
 
   const [draft, setDraft] = useState<{ scope: object; outcome: Outcome } | null>(null);
   const typed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined);

@@ -76,7 +76,36 @@ All of these answer the same questions, so switching is one line:
 
 `matchWords` isn't a model. It compares the request with the words in your catalog, so it misses what a model would get, and sometimes picks the wrong widget. Use it to build and test without an account, and don't tune your descriptions for it. Prices are from December 2026. One request uses about 1,700 tokens for an app with eight widgets, so 1,000 requests to Clef-flash cost about $0.07. Only Clef-flash has been measured. For Cloudflare you need an account ID and an API token that may use Workers AI.
 
-The model's company receives what the user types, and the names, descriptions and settings of the widgets offered to them. It never receives your data.
+For every request that reaches it, the model's company receives what the user types, and the names, descriptions and settings of the widgets offered to them. It never receives your data.
+
+## Answer in the browser first
+
+A small model can answer many requests right where the user is: no server, no cost, and nothing leaves the device. It knows less than a hosted model, so it only acts when it is sure, and passes on the rest.
+
+```ts
+import { httpAsk, loadSmall, smallFirst } from "@malleabo/ai";
+
+const ask = smallFirst(loadSmall("/malleabo.bin"), httpAsk("/api/ask"));
+```
+
+Copy `model.bin` from `@malleabo/small` to your public folder as `malleabo.bin`. It is 13 MB, so load it when you need it, not with the page. Then pass `ask` to `useMalleabo` as usual. While it loads, requests go to your route.
+
+| 120 requests for three apps it had never seen | |
+| --- | --- |
+| Done in the browser | 54 of the 93 that could be done |
+| Done wrong | 2 |
+| Passed on | 64 |
+| Time | About 45 ms on a desktop computer. Phones haven't been measured. |
+
+- **It always passes on** pages, placing one widget by another, and settings that aren't called by their exact name.
+- **Widgets, pages and settings called by name need no model at all**: "hide the world map", "dark mode". This works with any `ask`.
+- **Trained on your own app, it does much more.** The `model` repo has the code. The demo's model does.
+- Access rules hold: it is only offered what this user may have, and your server still checks every save.
+- `model.bin` carries its own limit for how sure to be, so `limits` doesn't apply to it.
+
+All of these requests were written by AI, so expect real users to do worse. It only knows English.
+
+Without React, use `trySmall(request, model)`: it returns an outcome, or `null` to pass it on. Call `readAhead({ catalog, tree }, model)` once after loading, or the first request takes a second or two.
 
 ## How sure is sure
 

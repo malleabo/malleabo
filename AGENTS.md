@@ -32,7 +32,7 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 12. Context sent to the model pulls its answer. The last change and the current page are only mentioned when the user points ("it", "this page"), because they used to stand in for what the user named.
 13. Settings, pills and side widgets belong to the whole app, the rest to one page. `changesPage` decides which.
 14. `examples/acme` is the code in `docs/guide.md`. Change them together.
-15. Changing a question in `packages/ai` changes accuracy. Measure with `bench.js` in the `model` repo: tune on `dev`, and look at `test` once at the end.
+15. Changing a question in `packages/ai` changes accuracy, also of the small model, which was trained on the same option texts. Measure with `bench.js` in the `model` repo: tune on `dev`, and look at `test` once at the end.
 
 ## Decided
 
@@ -49,12 +49,13 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 - MIT license (already in `LICENSE`).
 - Add `cloud` (private) and `.github` repos to the GitHub org. Make `malleabo` public once the npm packages install cleanly.
 - DCO sign-off, protected `main`, npm publishing from GitHub Actions.
-- Paid features: release checks across all users, demand insights, team controls, AI gateway, a small model trained from each customer's catalog.
+- Paid features: release checks across all users, demand insights, team controls, AI gateway, a small model trained on each customer's app (the general one is free).
 
 ## Known gaps
 
 - The questions scored 97% on development apps. The release test in `model` (`final.js`) has the latest scores.
 - Only Clef-flash has been measured. `jev` and `gemini` follow their documentation but have never been called.
+- The small model (`packages/small`, `small.ts`) was tested on requests written by AI, on desktop only. Its weights come from `small/` in the `model` repo.
 - `@malleabo/ai/server` must stay out of browser builds. Its `browser` export has no exports on purpose, and `packages/ai/test/bundles.mjs` checks that such a build fails.
 - Nothing is on npm, and packages have no README of their own.
 - Availability of the npm scope and trademark is not confirmed.

@@ -9,6 +9,7 @@ Early scaffold: the API will change, and nothing is on npm yet.
 | `@malleabo/core` | Catalog, delta format, resolver, migrations, release check, access rules, browser storage, and an API client and handler (`/http`). No dependencies. |
 | `@malleabo/react` | `malleable()` wrapper, `useMalleabo` hook and `<Surface>` renderer. |
 | `@malleabo/ai` | Turns what a user types into changes, with a decision model such as Clef, Jev or Gemini Decision. |
+| `@malleabo/small` | A 13 MB model that answers many requests in the browser. Optional. |
 | `@malleabo/postgres` | Delta storage in your own Postgres. |
 
 The landing page, docs and live demo are in the separate `website` repo.

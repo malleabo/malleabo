@@ -300,6 +300,11 @@ it("moves the sidebar to another side, and wiping the page leaves it", async () 
   expect(await run("menu on the right", { intent: "dock", side: "right" }, { catalog: c, tree: gone })).toMatchObject({ ops: [{ op: "insert", type: "Menu", side: "right" }] });
 });
 
+it("a page's name in a list isn't a wish to open it", async () => {
+  const parts: Script = { visits: { intent: "show", widget: "Kpi: visits" }, stock: { intent: "show", widget: "LowStock" } };
+  expect(await page("extra", "visits and stock", { intent: "show", several: 0.9 }, parts)).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "Kpi" }, { op: "insert", type: "LowStock" }] });
+});
+
 it("does the rest of a request before it opens the page, and leaves out what belongs there", async () => {
   const parts: Script = { "dark": { intent: "screen", "setting:theme": "dark" }, "open stock": { intent: "go", page: "stock" }, "show visits": { intent: "show", widget: "Kpi: visits" } };
   expect(await page("home", "dark and open stock", { intent: "go", several: 0.9 }, parts)).toMatchObject({ kind: "do", go: "stock", ops: [{ op: "setting" }] });
@@ -354,13 +359,33 @@ it("knows a pill by any name, without asking the model", async () => {
   expect(await ask("hide the settings pill")).toEqual({ kind: "cant", reason: "locked" });
 
   // Anything more than that is for the model.
-  for (const text of ["hide low stock", "hide the stock pill and the revenue chart", "put the stock pill first", "don't hide the stock pill", "why is there a stock pill", "make the stock pill red"]) {
+  for (const text of ["hide the stock pill and the revenue chart", "put the stock pill first", "don't hide the stock pill", "why is there a stock pill", "make the stock pill red"]) {
     const { decide, asked } = scripted({});
     await interpret({ text, catalog: named, tree: resolve(named, []).tree }, decide);
     expect([text, asked.length > 0]).toEqual([text, true]);
   }
   const dark: Script = { "make it dark": { intent: "screen", "setting:theme": "dark" } };
   expect(await run("hide the stock pill and make it dark", {}, { catalog: c, tree: resolve(c, []).tree, script: dark })).toMatchObject({ kind: "do", ops: [{ op: "unpin", page: "stock" }, { op: "setting" }] });
+});
+
+it("does what is asked of a widget or a setting by its own name, without asking the model", async () => {
+  const shop = defineCatalog({ version: 1, settings: { theme: { about: "colors", values: ["light", "dark"] }, period: { about: "time", values: ["30 days", "90 days"] } }, widgets: {
+    Reviews: { about: "What customers say", sizes: ["s", "m"], props: {}, defaults: {} }, Map: { name: "World map", about: "Where orders come from", sizes: ["m"], props: {}, defaults: {} },
+    Kpi: { name: "Number", about: "A number", sizes: ["s"], props: { metric: ["orders", "visits"] }, defaults: { metric: "orders" } }, Orders: { about: "Recent orders", sizes: ["m"], props: {}, defaults: {} },
+  } });
+  const tree = propose(shop, [], [{ op: "insert", id: "list", type: "Orders" }, { op: "insert", id: "map", type: "Map" }]);
+  const ask = async (text: string, on = tree) => { const { decide, asked } = scripted({}), out = await interpret({ text, catalog: shop, tree: on, place: "start" }, decide); return asked.length ? "asks" : out; };
+  for (const text of ["reviews", "Show me the reviews please", "add reviews here", "can I get the reviews widget back"]) expect(await ask(text)).toMatchObject({ kind: "do", label: "Show reviews", ops: [{ op: "insert", type: "Reviews", after: "start" }] });
+  for (const text of ["hide the world map", "I don't want the world map anymore", "get rid of the world map"]) expect(await ask(text)).toMatchObject({ kind: "do", ops: [{ op: "remove", id: "map" }] });
+  expect(await ask("put the world map first")).toMatchObject({ ops: [{ op: "move", id: "map", after: "start" }] });
+  expect(await ask("show the world map")).toMatchObject({ kind: "same", label: "Show World map" });
+  expect(await ask("hide the reviews")).toEqual({ kind: "cant", reason: "absent" });
+  for (const text of ["make it dark", "dark mode", "switch to the dark theme please"]) expect(await ask(text)).toMatchObject({ kind: "do", label: "Set theme to dark", ops: [{ op: "setting", name: "theme", value: "dark" }] });
+  expect(await ask("show the last 90 days")).toMatchObject({ ops: [{ name: "period", value: "90 days" }] });
+  expect(await ask("light mode")).toMatchObject({ kind: "same" });
+  expect(await ask("reviews and dark mode")).toMatchObject({ kind: "do", label: "Show reviews. Set theme to dark" });
+  // "orders" is a widget, and also what the number can show. The rest says more than a name.
+  for (const text of ["hide the orders", "why hide the world map", "don't hide the world map", "reviews from last week", "world map with reviews", "visits in the dark", "orders, last 90 days", "world map can go", "world map away", "hide the reviews and the world map", "reviews and the world map gone"]) expect([text, await ask(text)]).toEqual([text, "asks"]);
 });
 
 it("puts one widget by another", async () => {
@@ -410,6 +435,7 @@ it("knows words about size, and jumps to a size they name", async () => {
   expect(await to("shrink the orders tile", "l", "show")).toEqual(sizes("m", "Make smaller"));
   expect(await to("orders tile as small as possible", "l", "smaller")).toEqual(sizes("s", "Make smaller"));
   expect(await to("orders takes up half my screen, make it smaller", "m", "smaller")).toEqual(sizes("s", "Make smaller"));
+  expect(await to("make the orders tile half the size", "l", "smaller")).toEqual(sizes("m", "Make smaller"));
   expect(await to("orders full width", "l", "bigger")).toBe("same");
   expect(await to("show the full orders trend", "s", "show")).toBe("same"); // asks to see it
 });

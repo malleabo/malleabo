@@ -287,14 +287,14 @@ function show(type: string, props: Record<string, Value>, { catalog, tree, place
 
 /** Words that are about size, even if the model hears "expand the orders tile" as wanting to see it. */
 const GROW = /\b(expand|enlarge|widen|stretch|grow|bigger|larger|wider|maximi[sz]e|blow up|full[- ]?(width|size|row|screen)|(whole|entire|full) (row|width))\b/i;
-const SHRINK = /\b(shrink|smaller|narrower|narrow|minimi[sz]e|collapse|compress)\b/i;
+const SHRINK = /\b(half (the|its) size|half as (big|large|wide)|shrink|smaller|narrower|narrow|minimi[sz]e|collapse|compress)\b/i;
 /** A size they name outright, among those the widget has: "full width" is the largest, "half" is medium. */
 function sizeNamed(text: string, sizes: readonly Size[], now: Size): Size | undefined {
   const size = sizeSaid(text, sizes);
   // "it takes up half my screen, make it smaller" doesn't ask for half.
   return size && DOWN.test(text) && "sml".indexOf(size) >= "sml".indexOf(now) ? undefined : size;
 }
-const DOWN = /\b(down|smaller|shrink|narrower|less|too (big|wide|large|much)|tak(es|e|ing) up (too|so|half|most|all))\b/i;
+const DOWN = /\b(down|half (the|its) size|half as (big|large|wide)|smaller|shrink|narrower|less|too (big|wide|large|much)|tak(es|e|ing) up (too|so|half|most|all))\b/i;
 function sizeSaid(text: string, sizes: readonly Size[]): Size | undefined {
   if (/\b(full|whole|entire|all the way|across|maximum|max|maximi[sz]e|(big|wide|large) as|biggest|largest|widest)\b/i.test(text)) return sizes.at(-1);
   if (/\b(small|narrow|tiny) as|\b(smallest|narrowest|minimum|minimi[sz]e|quarter)\b/i.test(text)) return sizes[0];
@@ -343,10 +343,56 @@ const ADD = /\b(add|show|give me|enable|turn on|bring( back)?|create|want|need|p
 const FILLER = /\b(the|a|an|my|our|me|i|we|please|pls|plz|can|could|would|you|just|now|also|again|anymore|any more|and|for|to|from|of|in|on|out|away|off|back|sidebar|side bar|menu|navigation|all|every|both|page|pages|like|im|i m|with|it|at)\b/g;
 
 /**
- * Requests that leave nothing to guess: just the name of a page, or a page and its pill, whatever they call that.
- * No model needed. Anything more in the sentence, and it is the model's turn.
+ * Requests that leave nothing to guess: a page, a pill, a widget or a setting by its own name, and what to do with
+ * it. No model needed. Anything more in the sentence, and it is the model's turn.
  */
-function exact(request: Request): Outcome | null {
+const exact = (request: Request): Outcome | null => exactPage(request) ?? exactSetting(request) ?? exactWidget(request);
+/** The same for the parts of a longer request. "the map" is only clear next to others like it: in "hide the reviews and the map" it isn't. */
+function exactParts(request: Request, parts: readonly string[]): (Outcome | null)[] {
+  const all = parts.map((text) => exact({ ...request, text })), bare = (i: number) => !VERB.test(parts[i]!);
+  const list = all.every((o, i) => o && !("go" in o) && (!bare(i) || !("ops" in o) || o.ops.every((op) => op.op !== "remove"))) && parts.every((text, i) => bare(i) || (i === 0 && ADD.test(text)));
+  return all.map((o, i) => (bare(i) && !list ? null : o));
+}
+
+const FIRST = /\b((to|at|on) (the )?(very )?top|first|up top)\b/, LAST = /\b((to|at) (the )?(very )?(bottom|end)|last)\b/;
+const THING = /\b(widgets?|tiles?|cards?|panels?|box|section|block|here|some|see|make|move|let|have|bring|is|are|should|be|go|goes|there)\b/g;
+const LOOKS = /\b(make|it|everything|switch|change|turn|set|use|go|mode|theme|colou?rs?|style|look|last|past|previous|show|only|on|period|for|over|screen|dashboard)\b/g;
+/** "channels can go" isn't a wish to see them. */
+const GONE = /\b(away|off|out|gone|go|goes|anymore|any more|not|no|without)\b/;
+const spare = (said: string, ...used: RegExp[]) => used.reduce((left, words) => left.replace(words, " "), said).replace(FILLER, " ").trim();
+const barred = ({ catalog }: Request) => catalog.page !== undefined && catalog.pages?.[catalog.page]?.malleable === false;
+
+/** "make it dark", "last 90 days" */
+function exactSetting({ text, catalog, tree }: Request): Outcome | null {
+  const said = ` ${plainly(text)} `, named = Object.entries(catalog.settings ?? {}).flatMap(([name, { values }]) => values.filter((v) => said.includes(` ${plainly(String(v))} `)).map((value) => ({ name, value }))), [one] = named;
+  if (!one || named.length > 1 || spare(said.replace(` ${plainly(String(one.value))} `, "  "), LOOKS)) return null;
+  const label = `Set ${words(one.name)} to ${words(String(one.value))}`;
+  return tree.settings?.[one.name] === one.value ? { kind: "same", label } : { kind: "do", label, ops: [{ op: "setting", ...one }], p: 1 };
+}
+
+/** "low stock", "hide the world map", "put reviews first" */
+function exactWidget(request: Request): Outcome | null {
+  const { text, catalog, tree, place } = request, said = ` ${plainly(text)} `;
+  if (barred(request) || NAV.test(said) || calledPages(request).length) return null;
+  const named = Object.entries(catalog.widgets).filter(([type, def]) => !def.sides && said.includes(` ${plainly(titled(type, def))} `)), [one] = named;
+  if (!one || named.length > 1) return null;
+  // "orders" may be a widget, and also what other widgets can show. Then it isn't exact.
+  if (Object.values(catalog.widgets).some((def) => choosable(def).some(([, spec]) => !range(spec) && spec.some((v) => plainly(String(v)) === plainly(titled(...one)))))) return null;
+  const [type, def] = one, rest = said.replace(` ${plainly(titled(type, def))} `, "  "), left = (...used: RegExp[]) => spare(rest, ...used, THING), there = tree.nodes.filter((n) => n.type === type);
+  const move: Move | null | undefined = HIDE.test(rest) && !left(HIDE) ? "remove" : GROW.test(rest) && !left(GROW) ? "bigger" : SHRINK.test(rest) && !left(SHRINK) ? "smaller" : FIRST.test(rest) && !left(FIRST, ADD) ? "first" : LAST.test(rest) && !left(LAST, ADD) ? "last" : GONE.test(rest) || left(ADD) ? undefined : null;
+  if (move === undefined) return null;
+  const label = (what: string) => `${what} ${name(type, move ? there[0]!.props : {}, def)}`;
+  if (move === null) {
+    const ops = there.length ? [] : show(type, {}, { ...request, ...(place && { place }) }, undefined);
+    return ops.length ? { kind: "do", label: label("Show"), ops, p: 1 } : { kind: "same", label: label("Show") };
+  }
+  if (!there.length && move === "remove") return { kind: "cant", reason: "absent" };
+  if (there.length !== 1) return null; // which one? Or add it first? Not for here.
+  const ops = moveOps(move, there[0]!, request);
+  return ops.length ? { kind: "do", label: label(MOVES[move][1]), ops, p: 1 } : { kind: "same", label: label(MOVES[move][1]) };
+}
+
+function exactPage(request: Request): Outcome | null {
   const pages = pagesOf(request), said = pageWords(request).trim(), named = calledPages(request);
   if (!pages.length) return null;
   const bare = said.replace(/^(the|my) /, "").replace(/ (please|pls)$/, "").replace(/ (page|tab)$/, ""), page = pages.find((p) => plainly(p.name) === bare);
@@ -673,22 +719,14 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
   const plain = verbs ? null : exact(request);
   if (plain) return plain;
 
-  const answers = await decide(describeState(request), questions(request)), several = answers.several?.type === "noul" ? answers.several.noul : 0;
-  const whole = judge(request, answers, limits);
-
-  // "add orders and stock to my sidebar" is one request, unless a second verb says otherwise.
-  if (whole.kind === "do" && whole.ops.length > 1 && whole.ops.every((op) => op.op === "pin" || op.op === "unpin") && !parts.slice(1).some((part) => VERB.test(part))) return whole;
-  // The model doesn't always hear two requests in "show reviews and hide the map". A second verb gives it away, and
-  // settings hardly count as "things", as in "dark, and hide the visits". Trying costs little.
-  const list = several >= 0.5 || verbs || (request.catalog.settings && chance(answers.intent, "screen") >= 0.3);
-  if (list && parts.length > 1 && parts.length <= 4) {
-    // "hide the map" stands on its own, and the other half would only confuse it. "low stock" needs the whole.
-    const heard = await Promise.all(parts.map((text) => (exact({ ...request, text }) ? null : decide(describeState({ ...request, text }, VERB.test(text) ? undefined : request.text), questions({ ...request, text })))));
+  const clear = parts.length > 1 && parts.length <= 4 ? exactParts(request, parts) : [];
+  /** Works through the parts in order, each on the screen that the ones before it left. Returns what is clear, and what isn't. */
+  const oneByOne = (heard: readonly (Record<string, Answer> | null)[]) => {
     const done: Suggestion[] = [], unsure: string[] = [];
     let go: string | undefined, it: string | undefined;
     let { tree, last } = request;
     heard.forEach((a, i) => {
-      const part = { ...request, text: parts[i]!, tree, last, ...(it !== undefined && { it }) }, one = a ? judge(part, a, limits) : (exact(part) ?? { kind: "same", label: "" });
+      const part = { ...request, text: parts[i]!, tree, last, ...(it !== undefined && { it }) }, one = a ? judge(part, a, limits) : (exact(part) ?? clear[i]!);
       // Once they open another page, the rest is about a screen that isn't here.
       if (one.kind === "do" && !one.undo && !(go !== undefined && one.ops.some((op) => changesPage(request.catalog, tree, op)))) {
         done.push(one);
@@ -699,9 +737,26 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
         if (one.ops.length) tree = propose(request.catalog, [], one.ops, tree);
       } else if (one.kind !== "same") unsure.push(parts[i]!);
     });
+    return { done, unsure, both: (): Outcome => ({ kind: "do", label: done.map((d) => d.label).join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) }) };
+  };
+  if (clear.length && clear.every((o) => o)) {
+    const { done, unsure, both } = oneByOne(clear.map(() => null));
+    if (done.length && !unsure.length) return both();
+  }
+
+  const answers = await decide(describeState(request), questions(request)), several = answers.several?.type === "noul" ? answers.several.noul : 0;
+  const whole = judge(request, answers, limits);
+
+  // "add orders and stock to my sidebar" is one request, unless a second verb says otherwise.
+  if (whole.kind === "do" && whole.ops.length > 1 && whole.ops.every((op) => op.op === "pin" || op.op === "unpin") && !verbs) return whole;
+  // The model doesn't always hear two requests in "show reviews and hide the map". A second verb gives it away, and
+  // settings hardly count as "things", as in "dark, and hide the visits". Trying costs little.
+  const list = several >= 0.5 || verbs || (request.catalog.settings && chance(answers.intent, "screen") >= 0.3);
+  if (list && clear.length) {
+    // "hide the map" stands on its own, and the other half would only confuse it. "low stock" needs the whole.
+    const { done, unsure, both } = oneByOne(await Promise.all(parts.map((text, i) => (clear[i] ? null : decide(describeState({ ...request, text }, VERB.test(text) ? undefined : request.text), questions({ ...request, text }))))));
     // If the parts make no sense on their own, the "and" probably wasn't a list.
-    if (done.length && (done.length > 1 || whole.kind !== "do" || (verbs && unsure.length)))
-      return { kind: "do", label: done.map((d) => d.label).join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) };
+    if (done.length && (done.length > 1 || whole.kind !== "do" || (verbs && unsure.length))) return both();
   }
 
   if (whole.kind === "cant" && whole.reason === "locked") return whole;
@@ -732,4 +787,5 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
   return whole;
 }
 
-export { httpAsk, type Ask } from "./ask.js";
+export { httpAsk, type Ask, type Here } from "./ask.js";
+export { loadSmall, readAhead, smallFirst, smallModel, trySmall, type SmallModel } from "./small.js";
