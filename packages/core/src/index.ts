@@ -87,6 +87,112 @@ export function defineCatalog<const C extends Catalog>(catalog: C): C {
   return catalog;
 }
 
+/** The values of one prop a user may have. */
+export type Limit = readonly Value[] | { min: number; max: number };
+
+/**
+ * What one user may have, as plain JSON: `true` for a whole widget, or limits on some of its props.
+ * A widget that isn't listed is not allowed. This is the manifest a server sends to the browser.
+ */
+export type Grants = Record<string, true | Record<string, true | Limit>>;
+
+/** The unrestricted catalog behind one made by `restrict`. Kept out of the object so it can't end up in a prompt. */
+const whole = new WeakMap<Catalog, Catalog>();
+
+/** The part of a prop's rule that a limit leaves, or null if nothing is left. */
+function overlap(spec: PropSpec, limit: Limit): Limit | null {
+  if (typeof limit !== "object" || !limit) return null; // a manifest is outside data, so it may hold anything
+  if (Array.isArray(spec) && Array.isArray(limit)) {
+    const left = spec.filter((v) => limit.includes(v));
+    return left.length ? left : null;
+  }
+  if ("min" in spec && "min" in limit) {
+    const left = { min: Math.max(spec.min, limit.min), max: Math.min(spec.max, limit.max) };
+    return left.min <= left.max ? left : null;
+  }
+  return null;
+}
+
+/**
+ * The catalog as one user may use it: fewer widgets, fewer values, and a base screen without the rest.
+ * Use the result everywhere in place of the catalog, including in prompts. When in doubt it leaves a widget out.
+ */
+export function restrict(catalog: Catalog, grants: Grants): Catalog {
+  const widgets: Record<string, WidgetDef> = {};
+  for (const [name, def] of Object.entries(catalog.widgets)) {
+    const grant = own(grants, name);
+    if (!grant) continue;
+    const props = { ...def.props }, defaults = { ...def.defaults };
+    const fits = grant === true || Object.entries(grant).every(([prop, limit]) => {
+      const spec = own(def.props, prop);
+      if (spec && limit === true) return true;
+      const left = spec && overlap(spec, limit as Limit);
+      if (!left) return false;
+      props[prop] = left;
+      if (!allowed(left, defaults[prop])) defaults[prop] = "min" in left ? left.min : left[0]!;
+      return true;
+    });
+    if (fits) widgets[name] = { ...def, props, defaults };
+  }
+  const full = whole.get(catalog) ?? catalog, mine: Catalog = { ...catalog, widgets };
+  whole.set(mine, full);
+  if (full.base) mine.base = { ...full.base, nodes: full.base.nodes.filter((n) => visible(mine, n)) };
+  return mine;
+}
+
+/** Whether a restricted catalog leaves a widget on the screen. */
+function visible(mine: Catalog, node: Node): boolean {
+  const def = own(mine.widgets, node.type), before = whole.get(mine)?.widgets[node.type];
+  return !!def && Object.entries(def.props).every(([prop, spec]) => spec === before?.props[prop] || allowed(spec, node.props[prop]));
+}
+
+/** A server's rule for one user: every widget they may have, with `true` or limits on its props. */
+export type AccessRule<User> = (user: User) => Record<string, boolean | Record<string, true | Limit>>;
+
+export interface Access<User> {
+  /** What to send to this user's browser. */
+  manifest(user: User): Grants;
+  /** Whether this user may have this data. Call it in your data endpoints: that check is the real lock. */
+  allows(user: User, widget: string, props?: Record<string, unknown>): boolean;
+}
+
+/**
+ * Turns one server-side rule into the browser's manifest and a check for data endpoints. Widgets the
+ * rule doesn't mention are not allowed. A name or value that isn't in the catalog throws, because a
+ * misspelled limit would otherwise limit nothing.
+ */
+export function defineAccess<User>(catalog: Catalog, rule: AccessRule<User>): Access<User> {
+  const manifest = (user: User): Grants => {
+    const grants: Grants = {};
+    for (const [name, given] of Object.entries(rule(user))) {
+      const def = own(catalog.widgets, name);
+      if (!def) throw new Error(`access rule: no widget "${name}" in the catalog`);
+      if (!given) continue;
+      const limits: Record<string, Limit> = {};
+      for (const [prop, limit] of Object.entries(given === true ? {} : given)) {
+        const spec = own(def.props, prop);
+        if (!spec) throw new Error(`access rule: ${name} has no prop "${prop}"`);
+        if (limit === true) continue;
+        const edges = "min" in limit ? [limit.min, limit.max] : limit, odd = "maxLength" in spec ? "a limit on free text" : edges.find((v) => !allowed(spec, v));
+        if (odd !== undefined) throw new Error(`access rule: ${name}.${prop} can't be ${odd}`);
+        limits[prop] = limit;
+      }
+      grants[name] = Object.keys(limits).length ? limits : true;
+    }
+    return grants;
+  };
+  return {
+    manifest,
+    allows(user, widget, props = {}) {
+      const grants = manifest(user), def = own(restrict(catalog, grants).widgets, widget), grant = own(grants, widget);
+      if (!def || !grant) return false;
+      // A limited prop has to be named, so forgetting to pass it can't open the door.
+      if (grant !== true && Object.keys(grant).some((prop) => !Object.hasOwn(props, prop))) return false;
+      return Object.entries(props).every(([prop, value]) => allowed(own(def.props, prop), value));
+    },
+  };
+}
+
 function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
 }
@@ -108,6 +214,16 @@ function checkProp(def: WidgetDef, prop: string, value: unknown): void {
   } else if ("min" in spec) {
     if (!Number.isInteger(value) || (value as number) < spec.min || (value as number) > spec.max)
       throw new Error(`${prop} must be a whole number from ${spec.min} to ${spec.max}`);
+  }
+}
+
+function allowed(spec: PropSpec | undefined, value: unknown): boolean {
+  if (!spec) return false;
+  try {
+    checkProp({ about: "", sizes: [], props: { value: spec }, defaults: {} }, "value", value);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -194,34 +310,58 @@ function migrate(op: Op, base: number, tree: Tree, catalog: Catalog): Op {
  * Replays deltas over the base UI. An op that no longer fits is reported, never
  * silently dropped, and the rest still apply. For layers, pass them in order:
  * resolve(catalog, [...org, ...user, ...device]).
+ *
+ * With a catalog from `restrict`, widgets the user may not have are left out at the end, so the rest
+ * keep their places. The user's own ones are reported, and return if access does.
  */
-export function resolve(catalog: Catalog, deltas: readonly Delta[], base: Tree = catalog.base ?? emptyTree()): { tree: Tree; conflicts: Conflict[] } {
-  const tree = structuredClone(base);
-  const conflicts: Conflict[] = [];
+export function resolve(catalog: Catalog, deltas: readonly Delta[], base?: Tree): { tree: Tree; conflicts: Conflict[] } {
+  const { tree, conflicts, added } = replay(catalog, deltas, base);
+  if (whole.has(catalog))
+    tree.nodes = tree.nodes.filter((n) => {
+      if (visible(catalog, n)) return true;
+      const by = added.get(n.id);
+      if (by) conflicts.push({ ...by, message: `widget "${n.type}" isn't available to you` });
+      return false;
+    });
+  return { tree, conflicts };
+}
+
+/** Replays deltas on the unrestricted catalog, and remembers which op added each widget. */
+function replay(mine: Catalog, deltas: readonly Delta[], base?: Tree): { tree: Tree; conflicts: Conflict[]; added: Map<string, { delta: string; op: number }> } {
+  const catalog = whole.get(mine) ?? mine, tree = structuredClone(base ?? catalog.base ?? emptyTree());
+  const conflicts: Conflict[] = [], added = new Map<string, { delta: string; op: number }>();
   for (const delta of deltas) {
     if (delta.off) continue;
-    delta.ops.forEach((op, i) => {
+    delta.ops.forEach((saved, i) => {
       try {
-        apply(tree, migrate(op, delta.base, tree, catalog), catalog);
+        let op = migrate(saved, delta.base, tree, catalog);
+        // Values the user left out were filled in from their own defaults, which may differ from the app's.
+        if (op.op === "insert" && mine !== catalog) op = { ...op, props: { ...own(mine.widgets, op.type)?.defaults, ...op.props } };
+        apply(tree, op, catalog);
+        if (op.op === "insert") added.set(op.id, { delta: delta.id, op: i });
       } catch (e) {
         conflicts.push({ delta: delta.id, op: i, message: (e as Error).message });
       }
     });
   }
-  return { tree, conflicts };
+  return { tree, conflicts, added };
 }
 
 /** Validates new ops against the current UI, all or nothing. Run this on the server too. */
 export function propose(catalog: Catalog, deltas: readonly Delta[], ops: readonly Op[], base?: Tree): Tree {
   if (!Array.isArray(ops) || !ops.length) throw new Error("ops must be a non-empty array");
-  const { tree } = resolve(catalog, deltas, base);
-  ops.forEach((op, i) => {
+  const { tree } = replay(catalog, deltas, base), hides = (n: Node) => whole.has(catalog) && !visible(catalog, n);
+  ops.forEach((op: Op, i) => {
     try {
+      const named = [op.op === "insert" || op.op === "density" ? undefined : op.id, op.op === "insert" || op.op === "move" ? op.after : undefined];
+      const secret = tree.nodes.find((n) => named.includes(n.id) && hides(n));
+      if (secret) throw new Error(`no widget "${secret.id}"`);
       apply(tree, op, catalog);
     } catch (e) {
       throw new Error(`op ${i}: ${(e as Error).message}. Nothing was applied.`);
     }
   });
+  tree.nodes = tree.nodes.filter((n) => !hides(n));
   return tree;
 }
 

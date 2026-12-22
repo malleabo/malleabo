@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { browserStore, defineCatalog, memoryStore, StaleError, type DeltaStore, type Key, type Op } from "@malleabo/core";
+import { browserStore, defineCatalog, memoryStore, StaleError, type DeltaStore, type Grants, type Key, type Op } from "@malleabo/core";
 import { useMalleabo, type MalleaboUI } from "../src/index.js";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -44,6 +44,84 @@ it("with browserStore, edits are still there after the page is opened again", as
   await show(browserStore());
   expect(ids()).toEqual(["a"]);
   vi.unstubAllGlobals();
+});
+
+const guarded = defineCatalog({
+  version: 1,
+  widgets: { Kpi: catalog.widgets.Kpi, Pay: { about: "Salaries", sizes: ["s"], props: {}, defaults: {} } },
+  base: { density: "comfortable", nodes: [{ id: "pay", type: "Pay", size: "s", props: {} }, { id: "kpi", type: "Kpi", size: "s", props: {} }] },
+});
+let drawn: string[][];
+function Guarded(props: { store: DeltaStore; user: string; access?: Grants | null | (() => Promise<Grants>); enabled?: boolean }) {
+  ui = useMalleabo({ catalog: guarded, app: "shop", ...props });
+  drawn.push(ui.tree.nodes.map((n) => n.id));
+  return null;
+}
+const guard = (props: Parameters<typeof Guarded>[0]) => { drawn = []; return act(async () => root.render(<Guarded {...props} />)); };
+
+it("draws nothing until access is known, then only what is allowed", async () => {
+  await guard({ store: memoryStore(), user: "ana", access: async () => ({ Kpi: true }) });
+  expect(drawn[0]).toEqual([]);
+  expect(drawn.flat()).not.toContain("pay");
+  expect(ids()).toEqual(["kpi"]);
+  expect(Object.keys(ui.catalog.widgets)).toEqual(["Kpi"]);
+  await expect(ui.commit([{ op: "insert", id: "p", type: "Pay" }], "x")).rejects.toThrow(/not in version/);
+});
+
+it("if access can't be loaded it stays empty and says why, and reload recovers", async () => {
+  let down = true;
+  await guard({ store: memoryStore(), user: "ana", access: async () => { if (down) throw new Error("offline"); return { Kpi: true }; } });
+  expect([ids(), ui.ready, ui.error?.message]).toEqual([[], false, "offline"]);
+  down = false;
+  await act(() => ui.reload());
+  expect([ids(), ui.ready, ui.error]).toEqual([["kpi"], true, null]);
+});
+
+it("changing user never shows the last user's widgets, not even for a frame", async () => {
+  const store = memoryStore(), boss = async () => ({ Kpi: true, Pay: true }) as Grants, packer = async () => ({ Kpi: true }) as Grants;
+  await guard({ store, user: "boss", access: boss });
+  expect(ids()).toEqual(["pay", "kpi"]);
+  await guard({ store, user: "packer", access: packer });
+  expect(drawn.flat()).not.toContain("pay");
+  expect(ids()).toEqual(["kpi"]);
+});
+
+it("the kill switch still respects access", async () => {
+  await guard({ store: memoryStore(), user: "ana", access: async () => ({ Kpi: true }), enabled: false });
+  expect(ids()).toEqual(["kpi"]);
+  expect(ui.ready).toBe(true);
+});
+
+it("the kill switch leaves saved edits alone", async () => {
+  const store = memoryStore(), key: Key = { app: "shop", user: "ana" };
+  await store.append(key, { id: "a", base: 1, why: "x", ops: insert("a") }, null);
+  await guard({ store, user: "ana", enabled: false });
+  expect(ids()).toEqual(["pay", "kpi"]);
+  await expect(ui.undo()).rejects.toThrow(/switched off/);
+  await expect(ui.setOff("a", true)).rejects.toThrow(/switched off/);
+  expect(await store.list(key)).toEqual([{ id: "a", base: 1, why: "x", ops: insert("a") }]);
+});
+
+it("takes a ready-made manifest, and null while there isn't one", async () => {
+  const store = memoryStore();
+  for (const access of [null, undefined]) { // undefined is what `session?.access` gives while a session loads
+    await guard({ store, user: "ana", access });
+    expect(drawn.flat()).toEqual([]);
+  }
+  await guard({ store, user: "ana", access: { Kpi: true } });
+  expect(ids()).toEqual(["kpi"]);
+  expect(drawn.length).toBeLessThan(4); // a new object each render must not cause a loop
+});
+
+it("a save doesn't ask for access again, but one made before access arrives doesn't lose it", async () => {
+  let asked = 0;
+  const gate = Promise.withResolvers<void>(), store = memoryStore();
+  await guard({ store, user: "ana", access: async () => { asked++; await gate.promise; return { Kpi: true }; } });
+  await act(async () => { const undone = ui.undo(); gate.resolve(); await undone; });
+  expect(ids()).toEqual(["kpi"]);
+  const before = asked;
+  await act(async () => void (await ui.commit(insert("a"), "Add a")));
+  expect([ids(), asked]).toEqual([["kpi", "a"], before]);
 });
 
 it("reports a failed load, and reload recovers", async () => {

@@ -1,5 +1,5 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { propose, resolve, type Catalog, type Conflict, type Delta, type DeltaStore, type Key, type Op, type Size, type Tree } from "@malleabo/core";
+import { propose, resolve, restrict, type Catalog, type Conflict, type Delta, type DeltaStore, type Grants, type Key, type Op, type Size, type Tree } from "@malleabo/core";
 
 export { catalogFrom, malleable, type AppOptions, type Malleable, type MalleableOptions } from "./malleable.js";
 
@@ -38,78 +38,111 @@ export function Surface({ tree, components, app = {}, className }: { tree: Tree;
 }
 
 export interface MalleaboUI {
-  /** True once saved edits have loaded. `tree` is the base screen until then. */
+  /** True once saved edits, and access if you use it, have loaded. */
   ready: boolean;
   /** Why the last load failed, or null. */
   error: Error | null;
-  /** Loads saved edits again. Never rejects: a failure is reported in `error`. */
+  /** Loads saved edits and access again. Never rejects: a failure is reported in `error`. */
   reload(): Promise<void>;
+  /** The screen to draw. Before saved edits load it is the base screen, or empty while access isn't known. */
   tree: Tree;
   /** Ops that no longer fit. Show these to the user. */
   conflicts: Conflict[];
   deltas: Delta[];
+  /** The catalog as this user may use it. Give this one to prompts, tools and models. */
+  catalog: Catalog;
   commit(ops: Op[], why: string): Promise<Tree>;
   undo(): Promise<void>;
   setOff(id: string, off: boolean): Promise<void>;
 }
 
+export interface MalleaboOptions extends Key {
+  catalog: Catalog;
+  store: DeltaStore;
+  /**
+   * What this user may have. `httpAccess(url)` loads it; create it once, like the store. You can also pass
+   * the manifest itself. While that is null or undefined, nothing is shown. Leave the option out altogether
+   * if everyone may have everything.
+   */
+  access?: Grants | (() => Promise<Grants>) | null;
+  /** Your kill switch: false shows the base UI and saves nothing. */
+  enabled?: boolean;
+}
+
+interface Loaded {
+  deltas: Delta[];
+  grants: Grants | null;
+  ready: boolean;
+  error: Error | null;
+}
+const NOTHING: Loaded = { deltas: [], grants: null, ready: false, error: null };
+
 /** Loads a user's deltas and gives you the UI plus the calls that change it. */
-export function useMalleabo({ catalog, store, app, user, enabled = true }: { catalog: Catalog; store: DeltaStore; /** Your kill switch: false shows the base UI and saves nothing. */ enabled?: boolean } & Key): MalleaboUI {
-  const key = useMemo(() => ({ app, user }), [app, user]);
-  const [deltas, setDeltas] = useState<Delta[]>([]);
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
+export function useMalleabo(options: MalleaboOptions): MalleaboUI {
+  const { catalog, store, app, user, access, enabled = true } = options;
+  const fetchAccess = typeof access === "function" ? access : undefined;
+  // One object per user and setup. Anything loaded for another one is never shown, not even for a frame.
+  const scope = useMemo(() => ({ key: { app, user }, store, fetchAccess, enabled }), [app, user, store, fetchAccess, enabled]);
+  const [state, setState] = useState<Loaded & { scope?: object }>(NOTHING);
+  const { deltas, grants, ready, error } = state.scope === scope ? state : NOTHING;
   const latest = useRef<Delta[]>([]);
-  const active = useRef<Key | null>(null);
+  const active = useRef<object | null>(null);
+  const granted = useRef<object | null>(null);
   const loads = useRef(0);
 
-  const reload = useCallback(async () => {
-    if (active.current !== key) return; // a save that finished after the user changed
-    const load = ++loads.current;
+  const load = useCallback(async (again: boolean) => {
+    if (active.current !== scope) return; // a save that finished after the user changed
+    const turn = ++loads.current, ask = scope.fetchAccess && (again || granted.current !== scope);
     try {
-      const next = await store.list(key);
-      if (load !== loads.current) return;
-      latest.current = next;
-      setDeltas(next);
-      setReady(true);
-      setError(null);
+      const [deltas, fresh] = await Promise.all([scope.enabled ? scope.store.list(scope.key) : [], ask ? scope.fetchAccess!() : null]);
+      if (turn !== loads.current) return;
+      latest.current = deltas;
+      if (ask) granted.current = scope;
+      setState((was) => ({ scope, deltas, grants: ask ? fresh : was.scope === scope ? was.grants : null, ready: true, error: null }));
     } catch (e) {
-      if (load === loads.current) setError(e as Error);
+      if (turn === loads.current) setState((was) => ({ ...(was.scope === scope ? was : NOTHING), scope, error: e as Error }));
     }
-  }, [store, key]);
+  }, [scope]);
 
   useEffect(() => {
-    setReady(false);
-    setError(null);
     latest.current = [];
-    setDeltas([]);
-    if (!enabled) return;
-    active.current = key;
-    void reload();
+    active.current = scope;
+    void load(true);
     return () => {
-      active.current = null;
+      active.current = granted.current = null;
       loads.current++;
     };
-  }, [reload, key, enabled]);
+  }, [load, scope]);
+
+  // `access: session?.access` is undefined while the session loads. That must not mean "no limits".
+  const open = !("access" in options), may = fetchAccess ? grants : (access as Grants | null | undefined);
+  const mine = useMemo(() => (open ? catalog : restrict(catalog, may ?? {})), [catalog, open, may]);
+
+  /** Runs a change to the saved edits, then loads them again. */
+  const change = useCallback(async (save: () => Promise<void>) => {
+    if (!enabled) throw new Error("Customizing is switched off.");
+    try {
+      await save();
+    } finally {
+      await load(false); // on a stale write this pulls in the other device's change
+    }
+  }, [enabled, load]);
 
   const commit = useCallback(
     async (ops: Op[], why: string): Promise<Tree> => {
       if (!enabled) throw new Error("Customizing is switched off.");
-      const tree = propose(catalog, latest.current, ops);
-      try {
-        await store.append(key, { id: crypto.randomUUID(), base: catalog.version, why, ops }, latest.current.at(-1)?.id ?? null);
-      } finally {
-        await reload(); // on a stale write this pulls in the other device's change
-      }
+      const tree = propose(mine, latest.current, ops);
+      await change(() => store.append(scope.key, { id: crypto.randomUUID(), base: mine.version, why, ops }, latest.current.at(-1)?.id ?? null));
       return tree;
     },
-    [catalog, store, key, reload, enabled],
+    [mine, store, scope, change, enabled],
   );
 
-  const { tree, conflicts } = useMemo(() => resolve(catalog, deltas), [catalog, deltas]);
+  const { tree, conflicts } = useMemo(() => resolve(mine, deltas), [mine, deltas]);
   return {
-    ready, error, reload, tree, conflicts, deltas, commit,
-    undo: useCallback(async () => { await store.undo(key); await reload(); }, [store, key, reload]),
-    setOff: useCallback(async (id: string, off: boolean) => { await store.setOff(key, id, off); await reload(); }, [store, key, reload]),
+    ready, error, tree, conflicts, deltas, catalog: mine, commit,
+    reload: useCallback(() => load(true), [load]),
+    undo: useCallback(() => change(() => store.undo(scope.key)), [store, scope, change]),
+    setOff: useCallback((id: string, off: boolean) => change(() => store.setOff(scope.key, id, off)), [store, scope, change]),
   };
 }

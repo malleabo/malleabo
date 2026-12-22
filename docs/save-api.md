@@ -77,6 +77,10 @@ Do check them if one person's edits can appear on another person's screen.
 
 Neither changes who may see what. **Your data endpoints must check permissions themselves.** Hiding a widget is not access control.
 
+## Different access for different users
+
+If users may have different widgets, also answer `GET` with `?access=1` in the URL. Return that user's manifest, described in [access.md](access.md). Without access rules, return `404`.
+
 ## A table that works
 
 ```sql

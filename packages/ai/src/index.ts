@@ -8,8 +8,11 @@ export interface Tool {
   execute(input: any): Promise<unknown>;
 }
 
-/** The one tool that lets a model change the UI. `commit` validates, so a bad op comes back as an error it can fix. */
-export function patchTool(commit: (ops: Op[], why: string) => Promise<Tree> | Tree): Tool {
+/**
+ * The one tool that lets a model change the UI. `commit` validates, so a bad op comes back as an error it can fix.
+ * Pass the user's catalog (`ui.catalog`) to name only the widgets they may have.
+ */
+export function patchTool(commit: (ops: Op[], why: string) => Promise<Tree> | Tree, catalog?: Catalog): Tool {
   return {
     name: "patch_ui",
     description: "Change this user's screen. Ops apply in order, all or nothing.",
@@ -26,7 +29,7 @@ export function patchTool(commit: (ops: Op[], why: string) => Promise<Tree> | Tr
             properties: {
               op: { enum: ["insert", "set", "move", "remove", "density"] },
               id: { type: "string" },
-              type: { type: "string" },
+              type: catalog ? { enum: Object.keys(catalog.widgets) } : { type: "string" },
               props: { type: "object" },
               size: { enum: ["s", "m", "l"] },
               after: { type: "string", description: 'id of a widget, or "start"; omit for the end' },
@@ -41,6 +44,7 @@ export function patchTool(commit: (ops: Op[], why: string) => Promise<Tree> | Tr
   };
 }
 
+/** Pass the user's own catalog and screen (`ui.catalog`, `ui.tree`), so the model never hears of anything they may not have. */
 export function systemPrompt(catalog: Catalog, tree: Tree, about = "an app"): string {
   return `You are the assistant inside ${about}. CURRENT UI is the user's screen, and you reshape it for them with patch_ui as you talk.
 Use only widgets, props and sizes in the catalog. Change only what they ask for, and prefer set over remove plus insert.

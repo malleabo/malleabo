@@ -6,7 +6,7 @@ Early scaffold: the API will change, and nothing is on npm yet.
 
 | Package | What it does |
 | --- | --- |
-| `@malleabo/core` | Catalog, delta format, resolver, migrations, release check, browser storage, and an API client and handler (`/http`). No dependencies. |
+| `@malleabo/core` | Catalog, delta format, resolver, migrations, release check, access rules, browser storage, and an API client and handler (`/http`). No dependencies. |
 | `@malleabo/react` | `malleable()` wrapper, `useMalleabo` hook and `<Surface>` renderer. |
 | `@malleabo/ai` | The `patch_ui` tool, a system prompt, and a local-first model router. |
 | `@malleabo/postgres` | Delta storage in your own Postgres. |
@@ -89,6 +89,23 @@ export { handle as GET, handle as POST, handle as PATCH, handle as DELETE };
 The handler checks every delta against the catalog and takes the user from your session. Backends in other languages can follow [the save API](docs/save-api.md): four small JSON requests.
 
 Your own data endpoints still need their own permission checks, whichever store you use.
+
+## Choose who may have what
+
+Write one rule on your server. It shapes the screen, saved edits and the AI, and guards your data endpoints:
+
+```ts
+const access = defineAccess(catalog, (user) => ({
+  Orders: true,
+  Payroll: user.role === "finance",
+  Kpi: { metric: user.role === "packer" ? ["orders", "refunds"] : true },
+}));
+
+access.manifest(user);                             // send this to the browser
+access.allows(user, "Kpi", { metric: "revenue" }); // check this before returning data
+```
+
+The browser follows the manifest for a good experience. The `allows` check is the lock. [Read how to set it up](docs/access.md).
 
 ## Check a release
 

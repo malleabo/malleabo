@@ -1,5 +1,5 @@
 /** Connects the browser to your API. Built on fetch, Request and Response, so it runs in any modern framework. */
-import { propose, StaleError, type Catalog, type Delta, type DeltaStore } from "./index.js";
+import { propose, restrict, StaleError, type Catalog, type Delta, type DeltaStore, type Grants } from "./index.js";
 
 /** Most characters one request may hold. A delta is usually a few hundred. */
 const MAX_BODY = 64_000;
@@ -13,15 +13,20 @@ export interface HandlerOptions {
   app: string;
   /** Read the user from your session. Return null when signed out. Never trust an id sent by the browser. */
   user(request: Request): Promise<string | null> | string | null;
+  /** What this user may have, from `defineAccess(...).manifest`. Leave it out if everyone may have everything. */
+  access?(request: Request): Promise<Grants> | Grants;
 }
 
 /** One route for GET, POST, PATCH and DELETE, as described in docs/save-api.md. Every new delta is checked against the catalog before it is saved. */
-export function createHandler({ catalog, store, app, user }: HandlerOptions) {
+export function createHandler({ catalog, store, app, user, access }: HandlerOptions) {
   return async (request: Request): Promise<Response> => {
     const id = await user(request);
     if (!id) return json(401, { error: "Sign in first." });
     const key = { app, user: id };
-    if (request.method === "GET") return json(200, await store.list(key));
+    if (request.method === "GET") {
+      if (!new URL(request.url).searchParams.has("access")) return json(200, await store.list(key));
+      return access ? json(200, await access(request)) : json(404, { error: "This route has no access rules." });
+    }
     if (request.method === "DELETE") {
       await store.undo(key);
       return json(200, { ok: true });
@@ -46,8 +51,9 @@ export function createHandler({ catalog, store, app, user }: HandlerOptions) {
     if (typeof delta?.id !== "string" || delta.id.length > 64 || typeof delta.why !== "string" || (seen !== null && typeof seen !== "string") || !Array.isArray(delta.ops) || delta.ops.length > 100)
       return json(400, { error: "That isn't a valid delta." });
     if (delta.base !== catalog.version) return json(422, { error: "The app was updated. Reload and try again." });
+    const mine = access ? restrict(catalog, await access(request)) : catalog, saved = await store.list(key);
     try {
-      propose(catalog, await store.list(key), delta.ops);
+      propose(mine, saved, delta.ops);
     } catch (e) {
       return json(422, { error: (e as Error).message });
     }
@@ -62,15 +68,22 @@ export function createHandler({ catalog, store, app, user }: HandlerOptions) {
   };
 }
 
+async function ask(send: typeof fetch, url: string, method: string, body?: unknown) {
+  const r = await send(url, { method, credentials: "same-origin", ...(body !== undefined && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+  if (r.status === 409) throw new StaleError();
+  const out = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(out?.error ?? `Request failed (${r.status})`);
+  return out;
+}
+
+/** Loads what the signed-in user may have from the same route as `httpStore`. Pass the result to `useMalleabo` as `access`. */
+export function httpAccess(url: string, send: typeof fetch = (...args) => fetch(...args)): () => Promise<Grants> {
+  return () => ask(send, `${url}${url.includes("?") ? "&" : "?"}access=1`, "GET");
+}
+
 /** A DeltaStore for the browser that talks to your server: createHandler, or any backend that follows docs/save-api.md. The server decides who the user is. */
 export function httpStore(url: string, send: typeof fetch = (...args) => fetch(...args)): DeltaStore {
-  const call = async (method: string, body?: unknown) => {
-    const r = await send(url, { method, credentials: "same-origin", ...(body !== undefined && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
-    if (r.status === 409) throw new StaleError();
-    const out = await r.json().catch(() => null);
-    if (!r.ok) throw new Error(out?.error ?? `Request failed (${r.status})`);
-    return out;
-  };
+  const call = (method: string, body?: unknown) => ask(send, url, method, body);
   return {
     list: () => call("GET"),
     append: (_key, delta, seen) => call("POST", { delta, seen }),

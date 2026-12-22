@@ -26,10 +26,13 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 6. `core` has no dependencies and no framework code.
 7. A save names the newest delta it was based on (`seen`), never a count. After an undo on another device, counts can match while the history differs.
 8. `docs/save-api.md` describes what `httpStore` sends and expects. Change them together.
+9. Access fails closed: a missing, unknown or odd grant allows less, never more. The manifest is for a good experience; `allows()` in the data endpoint is the lock.
+10. A restricted catalog replays edits on the full one and hides the rest at the end, so an edit placed next to a hidden widget still works.
 
 ## Decided
 
 - Edits can be saved in the browser or on a server, chosen with the `store` setting.
+- The server decides what each user may have, and sends a manifest that the screen, tools and embedded model follow. This part is in the free kit.
 - First customer: B2B SaaS dashboards, not shopper-facing stores.
 - New apps can start from a blank search box. Existing apps start from their current screen (`catalog.base`).
 - Users will be able to share setups within a team. This needs roles and is not built.
