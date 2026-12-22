@@ -6,7 +6,7 @@ Early scaffold: the API will change, and nothing is on npm yet.
 
 | Package | What it does |
 | --- | --- |
-| `@malleabo/core` | Catalog, delta format, resolver, migrations, release check, and an API handler (`/http`). No dependencies. |
+| `@malleabo/core` | Catalog, delta format, resolver, migrations, release check, browser storage, and an API client and handler (`/http`). No dependencies. |
 | `@malleabo/react` | `malleable()` wrapper, `useMalleabo` hook and `<Surface>` renderer. |
 | `@malleabo/ai` | The `patch_ui` tool, a system prompt, and a local-first model router. |
 | `@malleabo/postgres` | Delta storage in your own Postgres. |
@@ -40,16 +40,37 @@ export const { catalog, components } = catalogFrom(
 );
 
 // Dashboard.tsx
-import { httpStore } from "@malleabo/core/http";
+import { browserStore } from "@malleabo/core";
 import { Surface, useMalleabo } from "@malleabo/react";
 
-const store = httpStore("/api/malleabo");
+const store = browserStore(); // create it once, outside the component
 
 function Dashboard({ user, storeId }) {
   const ui = useMalleabo({ catalog, store, app: "shop", user });
   return <Surface tree={ui.tree} components={components} app={{ storeId }} />;
 }
 ```
+
+If saved edits can't be loaded, `ui.error` is set and the base screen stays up. Call `ui.reload()` to try again.
+
+## Choose where edits are saved
+
+The `store` setting decides. Nothing else in your app changes.
+
+| Store | Edits are kept | Needs a server |
+| --- | --- | --- |
+| `browserStore()` | In this browser. Lost if the user clears it, and not on their other devices. | No |
+| `httpStore("/api/malleabo")` | On your server, so they follow the user's login | Yes |
+
+```ts
+import { httpStore } from "@malleabo/core/http";
+
+const store = httpStore("/api/malleabo");
+```
+
+Switching stores doesn't move edits that are already saved.
+
+With a JavaScript or TypeScript backend, the route is ready made:
 
 ```ts
 // app/api/malleabo/route.ts
@@ -65,9 +86,9 @@ const handle = createHandler({
 export { handle as GET, handle as POST, handle as PATCH, handle as DELETE };
 ```
 
-If saved edits can't be loaded, `ui.error` is set and the base screen stays up. Call `ui.reload()` to try again.
+The handler checks every delta against the catalog and takes the user from your session. Backends in other languages can follow [the save API](docs/save-api.md): four small JSON requests.
 
-The handler checks every delta against the catalog and takes the user from your session. Your own data endpoints still need their own permission checks.
+Your own data endpoints still need their own permission checks, whichever store you use.
 
 ## Check a release
 

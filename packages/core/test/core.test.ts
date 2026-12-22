@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkRelease, defineCatalog, memoryStore, propose, resolve, StaleError, type Delta } from "../src/index.js";
+import { browserStore, checkRelease, defineCatalog, memoryStore, propose, resolve, StaleError, type Delta, type Op } from "../src/index.js";
 
 const list = { about: "Ranked products", sizes: ["m", "l"], defaults: { limit: 5 } } as const;
 const v1 = defineCatalog({
@@ -57,6 +57,28 @@ it("checkRelease names the users a release would break", () => {
   const report = checkRelease(v1, v2, [{ user: "ana", deltas }, { user: "bo", deltas: [deltas[0]!] }]);
   expect(report.users).toBe(2);
   expect(report.broken.map((b) => b.user)).toEqual(["ana"]);
+});
+
+it("sets aside saved ops that no server checked", () => {
+  const ops = [null, 7, { op: "explode" }, { op: "insert" }, { op: "insert", id: "x", type: "Script" }, { op: "insert", id: "k", type: "Kpi", props: "abc" },
+    { op: "insert", id: "k", type: "Kpi", props: JSON.parse('{"__proto__":{"a":1}}') }, { op: "set", id: "top", prop: "limit", value: 9e9 }, { op: "move" }, { op: "remove", id: "nope" }] as unknown as Op[];
+  const { tree, conflicts } = resolve(v1, [deltas[0]!, { id: "bad", base: 1, why: "?", ops }]);
+  expect(tree).toEqual(resolve(v1, [deltas[0]!]).tree);
+  expect(conflicts).toHaveLength(ops.length);
+});
+
+it("browserStore keeps each user's deltas in the browser and refuses a stale write", async () => {
+  const saved = new Map<string, string>(), tab = () => browserStore({ getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) });
+  const ana = { app: "shop", user: "ana" }, bo = { app: "shop", user: "bo" };
+  await tab().append(ana, deltas[0]!, null);
+  await tab().append(ana, deltas[1]!, "a");
+  await tab().append(bo, deltas[2]!, null);
+  await expect(tab().append(ana, deltas[2]!, "a")).rejects.toThrow(StaleError); // another tab saved "b"
+  await tab().setOff(ana, "a", true);
+  expect((await tab().list(ana)).map((d) => [d.id, d.off])).toEqual([["a", true], ["b", undefined]]);
+  await tab().undo(ana);
+  expect(await tab().list(ana)).toHaveLength(1);
+  expect(await tab().list(bo)).toEqual([deltas[2]]);
 });
 
 it("memoryStore refuses a stale write", async () => {

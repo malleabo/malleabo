@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { createHandler, httpStore } from "../src/http.js";
-import { checkRelease, defineCatalog, memoryStore, propose, resolve, StaleError, type Delta } from "../src/index.js";
+import { checkRelease, defineCatalog, memoryStore, propose, resolve, StaleError, type Delta, type Op } from "../src/index.js";
 
 const widgets = {
   Kpi: { about: "One number", sizes: ["s", "m"], props: { days: [7, 30] }, defaults: { days: 30 } },
@@ -42,6 +42,7 @@ it("the browser store and server handler work together, and the server has the l
   await store.undo(key);
   expect(await store.list(key)).toEqual([]);
   expect((await handle(new Request("https://shop.test/", { method: "POST", body: "{}" }))).status).toBe(415);
+  await expect(store.append(key, { ...edit, ops: [{ op: "density", value: "compact", junk: "x".repeat(70_000) } as Op] }, null)).rejects.toThrow(/too large/);
   who = null;
   await expect(store.list(key)).rejects.toThrow(/Sign in/);
 });

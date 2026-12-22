@@ -1,6 +1,9 @@
 /** Connects the browser to your API. Built on fetch, Request and Response, so it runs in any modern framework. */
 import { propose, StaleError, type Catalog, type Delta, type DeltaStore } from "./index.js";
 
+/** Most characters one request may hold. A delta is usually a few hundred. */
+const MAX_BODY = 64_000;
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
@@ -12,7 +15,7 @@ export interface HandlerOptions {
   user(request: Request): Promise<string | null> | string | null;
 }
 
-/** One route for GET, POST, PATCH and DELETE. Every new delta is checked against the catalog before it is saved. */
+/** One route for GET, POST, PATCH and DELETE, as described in docs/save-api.md. Every new delta is checked against the catalog before it is saved. */
 export function createHandler({ catalog, store, app, user }: HandlerOptions) {
   return async (request: Request): Promise<Response> => {
     const id = await user(request);
@@ -26,9 +29,11 @@ export function createHandler({ catalog, store, app, user }: HandlerOptions) {
     if (request.method !== "POST" && request.method !== "PATCH") return json(405, { error: "Method not allowed." });
     // Requiring JSON makes browsers send a CORS preflight, so another site can't post on the user's behalf.
     if (!request.headers.get("content-type")?.startsWith("application/json")) return json(415, { error: "Send JSON." });
+    const text = await request.text();
+    if (text.length > MAX_BODY) return json(413, { error: "That change is too large." });
     let body: any;
     try {
-      body = await request.json();
+      body = JSON.parse(text);
     } catch {
       return json(400, { error: "That isn't valid JSON." });
     }
@@ -57,7 +62,7 @@ export function createHandler({ catalog, store, app, user }: HandlerOptions) {
   };
 }
 
-/** A DeltaStore for the browser that talks to createHandler. The server decides who the user is. */
+/** A DeltaStore for the browser that talks to your server: createHandler, or any backend that follows docs/save-api.md. The server decides who the user is. */
 export function httpStore(url: string, send: typeof fetch = (...args) => fetch(...args)): DeltaStore {
   const call = async (method: string, body?: unknown) => {
     const r = await send(url, { method, credentials: "same-origin", ...(body !== undefined && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });

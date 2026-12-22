@@ -22,12 +22,14 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 2. Ops target widget ids, never array positions.
 3. The catalog is the boundary. Unknown widgets, props and values are refused, and a request with one bad op changes nothing.
 4. An op that no longer fits is reported as a conflict, never dropped silently.
-5. The server takes the user from the session and validates every delta again. Hiding a widget is not access control.
+5. A server takes the user from the session. `createHandler` also validates every delta. Backends in other languages may skip that for personal screens, because `resolve()` checks every op again on load, but not once setups are shared. Hiding a widget is not access control.
 6. `core` has no dependencies and no framework code.
 7. A save names the newest delta it was based on (`seen`), never a count. After an undo on another device, counts can match while the history differs.
+8. `docs/save-api.md` describes what `httpStore` sends and expects. Change them together.
 
 ## Decided
 
+- Edits can be saved in the browser or on a server, chosen with the `store` setting.
 - First customer: B2B SaaS dashboards, not shopper-facing stores.
 - New apps can start from a blank search box. Existing apps start from their current screen (`catalog.base`).
 - Users will be able to share setups within a team. This needs roles and is not built.

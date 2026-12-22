@@ -1,4 +1,4 @@
-/** Malleabo core: a base UI plus replayable deltas. No framework, no I/O. */
+/** Malleabo core: a base UI plus replayable deltas. No framework, and no I/O outside `browserStore`. */
 
 export type Size = "s" | "m" | "l";
 export type Value = string | number | boolean;
@@ -246,7 +246,7 @@ export function checkRelease(
   return report;
 }
 
-/** Where deltas live. `app` and `user` must come from your session, never from the request body. */
+/** Whose deltas. On a server, `app` and `user` must come from your session, never from the request body. */
 export interface Key {
   app: string;
   user: string;
@@ -258,6 +258,7 @@ export class StaleError extends Error {
   }
 }
 
+/** Where deltas live: `browserStore()`, `httpStore(url)` from `@malleabo/core/http`, or your own. */
 export interface DeltaStore {
   list(key: Key): Promise<Delta[]>;
   /** `seen` is the id of the newest delta the caller had, or null for none. Throws StaleError if that is out of date. */
@@ -267,23 +268,29 @@ export interface DeltaStore {
   undo(key: Key): Promise<void>;
 }
 
-export function memoryStore(): DeltaStore {
-  const rows = new Map<string, Delta[]>();
-  const get = (k: Key) => {
-    const id = JSON.stringify([k.app, k.user]);
-    if (!rows.has(id)) rows.set(id, []);
-    return rows.get(id)!;
-  };
+/**
+ * Keeps deltas in this browser, with no server. They don't follow the user to another device, and
+ * clearing site data removes them. Pass `sessionStorage` to forget them when the tab closes.
+ */
+export function browserStore(storage?: Pick<Storage, "getItem" | "setItem">): DeltaStore {
+  const box = () => storage ?? localStorage; // looked up on use, so this can be created during server rendering
+  const name = (key: Key) => `malleabo:${JSON.stringify([key.app, key.user])}`;
+  const read = (key: Key): Delta[] => JSON.parse(box().getItem(name(key)) ?? "[]");
+  const write = (key: Key, deltas: Delta[]) => box().setItem(name(key), JSON.stringify(deltas));
   return {
-    list: async (key) => structuredClone(get(key)),
+    list: async (key) => read(key),
     append: async (key, delta, seen) => {
-      if ((get(key).at(-1)?.id ?? null) !== seen) throw new StaleError();
-      get(key).push(structuredClone(delta));
+      const deltas = read(key);
+      if ((deltas.at(-1)?.id ?? null) !== seen) throw new StaleError();
+      write(key, [...deltas, delta]);
     },
-    setOff: async (key, id, off) => {
-      const delta = get(key).find((d) => d.id === id);
-      if (delta) delta.off = off;
-    },
-    undo: async (key) => void get(key).pop(),
+    setOff: async (key, id, off) => write(key, read(key).map((d) => (d.id === id ? { ...d, off } : d))),
+    undo: async (key) => write(key, read(key).slice(0, -1)),
   };
+}
+
+/** Keeps deltas until the page or process ends. For tests and previews. */
+export function memoryStore(): DeltaStore {
+  const rows = new Map<string, string>();
+  return browserStore({ getItem: (k) => rows.get(k) ?? null, setItem: (k, v) => void rows.set(k, v) });
 }

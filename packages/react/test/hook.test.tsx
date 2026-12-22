@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { defineCatalog, memoryStore, StaleError, type DeltaStore, type Key, type Op } from "@malleabo/core";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { browserStore, defineCatalog, memoryStore, StaleError, type DeltaStore, type Key, type Op } from "@malleabo/core";
 import { useMalleabo, type MalleaboUI } from "../src/index.js";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -32,6 +32,18 @@ it("commits, switches off and undoes", async () => {
   await act(() => ui.undo());
   expect(ids()).toEqual([]);
   expect(ui.deltas).toHaveLength(1);
+});
+
+it("with browserStore, edits are still there after the page is opened again", async () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v) });
+  await show(browserStore());
+  await act(async () => void (await ui.commit(insert("a"), "Add a")));
+  await act(async () => root.unmount());
+  root = createRoot(document.createElement("div"));
+  await show(browserStore());
+  expect(ids()).toEqual(["a"]);
+  vi.unstubAllGlobals();
 });
 
 it("reports a failed load, and reload recovers", async () => {
