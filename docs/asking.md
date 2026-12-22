@@ -34,6 +34,7 @@ The model can't ask for a widget or value that doesn't exist, because it can onl
 | `missing` | Your app, or this user's part of it, doesn't have that |
 | `absent` | They want something gone that isn't on their screen |
 | `locked` | They may not change that, such as a [locked page](pages.md) |
+| `no-room` | Two widgets can't be placed like that with their current widths, such as one above the other when both fit side by side |
 | `off-topic` | Not something a screen can do, such as sending an email |
 
 ## Keep your key safe

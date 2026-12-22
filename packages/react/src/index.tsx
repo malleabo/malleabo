@@ -42,7 +42,7 @@ export interface SurfaceProps {
 }
 
 /**
- * Draws a resolved tree on a 12 column grid: small is 3 columns, medium 6 and large 12. Side widgets go around
+ * Draws a resolved tree on a 12 column grid: small is 3 columns, medium 6 and large 12. Small widgets fill gaps. Side widgets go around
  * the grid, or above it when there is little room.
  */
 export function Surface({ tree, components, app = {}, className, gap: wide = 16, narrow = 640, nav, children }: SurfaceProps) {
@@ -66,7 +66,7 @@ export function Surface({ tree, components, app = {}, className, gap: wide = 16,
     );
   };
   const at = (side: Side) => tree.nodes.filter((n) => n.side === side).map(draw), column = { display: "flex", flexDirection: "column", gap } as const;
-  const grid = { display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap }, onPage = () => tree.nodes.filter((n) => !n.side).map(draw);
+  const grid = { display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gridAutoFlow: "dense", gap }, onPage = () => tree.nodes.filter((n) => !n.side).map(draw);
   const drawn = (
     <div ref={box} className={className} data-density={tree.density} {...Object.fromEntries(Object.entries(tree.settings ?? {}).map(([name, value]) => [`data-${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, String(value)]))} style={framed ? column : grid}>
       {framed ? (

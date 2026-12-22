@@ -40,9 +40,9 @@ export type Outcome =
   /**
    * `missing`: this app, or this user's part of it, doesn't have that. `absent`: they want something gone or
    * changed that isn't on their screen. `locked`: they may not change that, such as a page that isn't malleable.
-   * `off-topic`: not something a screen can do.
+   * `no-room`: with these widths, the two can't be placed like that. `off-topic`: not something a screen can do.
    */
-  | { kind: "cant"; reason: "missing" | "absent" | "locked" | "off-topic" };
+  | { kind: "cant"; reason: "missing" | "absent" | "locked" | "no-room" | "off-topic" };
 
 export interface Request {
   text: string;
@@ -330,29 +330,44 @@ function calledPages(request: Request): PageInfo[] {
   return pages.filter((_, i) => said.includes(` ${names[i]} `));
 }
 
-/** Which row of the 12 column grid each widget lands on. */
-function rowsOf(nodes: readonly { size: Size }[]): number[] {
-  const span = { s: 3, m: 6, l: 12 };
-  let row = 0, used = 0;
+const SPAN: Record<Size, number> = { s: 3, m: 6, l: 12 };
+
+/** Where each widget lands on the 12 columns, just as a browser places them: each in the first gap that fits. */
+function cellsOf(nodes: readonly { size: Size }[]): { row: number; col: number }[] {
+  const rows: boolean[][] = [];
   return nodes.map(({ size }) => {
-    if (used + span[size] > 12) { row++; used = 0; }
-    used += span[size];
-    return row;
+    for (let row = 0; ; row++) {
+      const taken = (rows[row] ??= Array(12).fill(false));
+      for (let col = 0; col + SPAN[size] <= 12; col++) {
+        if (taken.slice(col, col + SPAN[size]).includes(true)) continue;
+        taken.fill(true, col, col + SPAN[size]);
+        return { row, col };
+      }
+    }
   });
 }
 
-/** The page with one widget beside, above or below another one. The nearest place where that is what it looks like. */
-function placedBy(rest: readonly Node[], node: Node, near: Node, relation: Exclude<Relation, "swap">): Node[] {
-  const at = rest.indexOf(near), rows = rowsOf(rest), top = rows.indexOf(rows[at]!), end = rows.lastIndexOf(rows[at]!) + 1, others = rest.filter((n) => n !== near);
-  const put = (i: number) => rest.toSpliced(i, 0, node), from = (a: number, b: number) => Array.from({ length: Math.abs(b - a) + 1 }, (_, k) => a + (b < a ? -k : k));
-  /** How many rows `node` is below `near`. */
-  const lower = (way: readonly Node[]) => { const row = rowsOf(way); return row[way.indexOf(node)]! - row[way.indexOf(near)]!; };
-  // If this one can't get there, the other one makes way.
-  if (relation === "above") return [...from(top, 0).map(put), ...from(at, others.length).map((i) => others.toSpliced(top, 0, node).toSpliced(i + 1, 0, near))].find((way) => lower(way) < 0) ?? put(top);
-  if (relation === "below") return [...from(end, rest.length).map(put), ...from(at, 0).map((i) => [...others.toSpliced(i, 0, near), node])].find((way) => lower(way) > 0) ?? put(end);
-  if (relation === "before") return [put(at), others.toSpliced(top, 0, node, near), others.toSpliced(0, 0, node, near)].find((way) => lower(way) === 0) ?? put(at);
-  const pair = (i: number) => others.toSpliced(i, 0, near, node);
-  return [put(at + 1), put(at), pair(top), pair(0)].find((way) => lower(way) === 0) ?? put(at + 1);
+/** The page with one widget beside, above or below another one, with as little change to the rest as possible. Null if there is no way. */
+function placedBy(rest: readonly Node[], node: Node, near: Node, relation: Exclude<Relation, "swap">, now: readonly Node[]): Node[] | null {
+  const before = new Map(cellsOf(now).map((cell, i) => [now[i]!, cell])), others = rest.filter((n) => n !== near);
+  /** How far this is from what they asked for, or Infinity if it isn't that at all. */
+  const cost = (way: readonly Node[]) => {
+    const cells = cellsOf(way), a = cells[way.indexOf(node)]!, b = cells[way.indexOf(near)]!, wide = SPAN[node.size], other = SPAN[near.size];
+    const right = a.row === b.row && a.col === b.col + other, left = a.row === b.row && a.col + wide === b.col, apart = relation === "above" ? b.row - a.row : a.row - b.row;
+    if (relation === "before" ? !left : relation === "next" ? !left && !right : apart < 1) return Infinity;
+    const off = relation === "next" ? (left ? 0.5 : 0) : relation === "before" ? 0 : (apart - 1) * 2 + (a.col < b.col + other && b.col < a.col + wide ? 0 : 1);
+    return off + way.reduce((s, n, i) => { const was = before.get(n); return s + (n !== node && was && (was.row !== cells[i]!.row || was.col !== cells[i]!.col) ? 1 : 0); }, 0);
+  };
+  const best = (ways: Node[][]) => ways.map((way) => ({ way, cost: cost(way) })).reduce((a, b) => (b.cost < a.cost ? b : a));
+  const alone = best([...rest, null].map((_, i) => rest.toSpliced(i, 0, node)));
+  if (alone.cost < Infinity) return alone.way;
+  // If moving one isn't enough, the other one moves too.
+  const both = best([...others, null].flatMap((_, i) => { const some = others.toSpliced(i, 0, near); return [...some, null].map((_, k) => some.toSpliced(k, 0, node)); }));
+  if (both.cost < Infinity) return both.way;
+  // Or a third one fills the row between them.
+  const [first, second] = relation === "above" ? [node, near] : [near, node], third = others.map((n) => [first, n, ...others.filter((x) => x !== n), second]);
+  const filled = third.length ? best(third) : both;
+  return filled.cost < Infinity ? filled.way : null;
 }
 
 /** The fewest steps from one order to another: which id goes after which. */
@@ -377,7 +392,7 @@ function steps(now: readonly string[], order: readonly string[]): { id: string; 
 }
 
 /** "put revenue next to the orders chart", "swap the map and the reviews". */
-function placings(request: Request, answers: Record<string, Answer>, relation: Relation, that: readonly Node[], intent: number): (Suggestion & { type: string })[] {
+function placings(request: Request, answers: Record<string, Answer>, relation: Relation, that: readonly Node[], intent: number): (Suggestion & { type: string; full?: true })[] {
   const { catalog, tree } = request, nodes = tree.nodes.filter((n) => !n.side), out: ReturnType<typeof placings> = [], [, words] = RELATIONS[relation];
   const titleOf = (n: Pick<Node, "type" | "props">) => name(n.type, n.props, catalog.widgets[n.type]!);
   const ids = (list: readonly Node[]) => list.map((n) => n.id), moves = (order: readonly string[], now: readonly string[]) => steps(now, order).map((step): Op => ({ op: "move", ...step }));
@@ -396,8 +411,8 @@ function placings(request: Request, answers: Record<string, Answer>, relation: R
       const own = chance(answers.mover, node.id) + (that.includes(node) ? chance(answers.mover, "(that)") : 0) + added.filter((v) => twin(v, node)).reduce((s, v) => s + v.p, 0);
       const p = own < 0.02 ? 0 : Math.min(at(own, chance(answers.near, node.id)), intent);
       if (p < 0.02) continue;
-      const order = relation === "swap" ? nodes.map((n) => (n === node ? near : n === near ? node : n)) : placedBy(nodes.filter((n) => n !== node), node, near, relation);
-      out.push({ label: relation === "swap" ? `Swap ${titleOf(node)} and ${titleOf(near)}` : `Move ${titleOf(node)} ${words} ${titleOf(near)}`, ops: moves(ids(order), ids(nodes)), p, type: node.type });
+      const order = relation === "swap" ? nodes.map((n) => (n === node ? near : n === near ? node : n)) : placedBy(nodes.filter((n) => n !== node), node, near, relation, nodes);
+      out.push({ label: relation === "swap" ? `Swap ${titleOf(node)} and ${titleOf(near)}` : `Move ${titleOf(node)} ${words} ${titleOf(near)}`, ops: order ? moves(ids(order), ids(nodes)) : [], p, type: node.type, ...(!order && { full: true as const }) });
     }
     if (relation === "swap") continue;
     for (const v of added) {
@@ -406,7 +421,7 @@ function placings(request: Request, answers: Record<string, Answer>, relation: R
       if (nodes.some((n) => n !== near && twin(v, n)) || same.some((x) => x.p > v.p)) continue;
       const p = Math.min(at(same.reduce((s, x) => s + x.p, 0), 0), intent), def = catalog.widgets[v.type]!, [add] = p >= 0.02 ? show(v.type, v.props, { ...request, place: "end" }, undefined) : [];
       if (add?.op !== "insert") continue;
-      const node: Node = { id: add.id, type: v.type, size: def.sizes[0]!, props: v.props }, order = ids(placedBy(nodes, node, near, relation)), i = order.indexOf(add.id), after = i ? order[i - 1]! : "start";
+      const node: Node = { id: add.id, type: v.type, size: def.sizes[0]!, props: v.props }, order = ids(placedBy(nodes, node, near, relation, nodes) ?? nodes.toSpliced(nodes.indexOf(near) + (relation === "above" || relation === "before" ? 0 : 1), 0, node)), i = order.indexOf(add.id), after = i ? order[i - 1]! : "start";
       // The new one goes in first. If the other one has to come along, it follows.
       out.push({ label: `Show ${name(v.type, v.props, def)} ${words} ${titleOf(near)}`, ops: [{ ...add, after }, ...moves(order, ids(nodes).toSpliced(ids(nodes).indexOf(after) + 1, 0, add.id))], p, type: v.type });
     }
@@ -447,7 +462,7 @@ function reorder(request: Request, answers: Record<string, Answer>, called: stri
 }
 
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
-export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true })[]; missing: number; absent: number; offTopic: number; /** The kind of widget they clearly name. */ named?: string } {
+export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true; full?: true })[]; missing: number; absent: number; offTopic: number; /** The kind of widget they clearly name. */ named?: string } {
   const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { intent, widget, target, screen } = answers;
   const asking = /^(show|see|display|give|what|how|where|who|when|which)\b/i.test(request.text.trim()), resizing = asking ? undefined : GROW.test(request.text) ? "bigger" : SHRINK.test(request.text) ? "smaller" : undefined;
   const shows = chance(intent, "show") * (resizing ? 0.1 : 1), other = chance(intent, "other"), missing = chance(widget, "missing"), raw = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0);
@@ -595,6 +610,7 @@ function judge(request: Parameters<typeof readings>[0], answers: Record<string, 
   if (!top || top.p < limits.ask || not > top.p) return { kind: "cant", reason: locked && not !== offTopic && !tree.nodes.some((n) => !n.side) ? "locked" : not === absent && absent > 0 ? "absent" : not === offTopic && offTopic > 0 ? "off-topic" : "missing" };
   const refused = (o: (typeof options)[number]) => o.stays || (locked && o.ops.some((op) => changesPage(catalog, tree, op)));
   if (refused(top)) return { kind: "cant", reason: "locked" };
+  if (top.full) return { kind: "cant", reason: "no-room" };
   const plain = ({ label, ops, undo, go, p }: Suggestion): Suggestion => ({ label, ops, p, ...(undo && { undo }), ...(go !== undefined && { go }) });
   const guesses = options.filter((o) => (o.ops.length || o.undo || o.go !== undefined) && !refused(o) && o.p >= limits.ask).slice(0, 3).map(plain);
   // "remove the number", with two of them: whichever is likelier is still a coin toss.

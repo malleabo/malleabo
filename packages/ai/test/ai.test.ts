@@ -345,19 +345,34 @@ it("adds or removes several pills at once", async () => {
 it("puts one widget by another", async () => {
   const grid = defineCatalog({ version: 1, widgets: { Kpi: catalog.widgets.Kpi, Trend: catalog.widgets.Trend, Orders: catalog.widgets.Orders, LowStock: catalog.widgets.LowStock } });
   const k = (id: string, metric: string) => ({ id, type: "Kpi", size: "s" as const, props: { metric, days: 30 } }), m = (id: string, type: string, props: Record<string, string | number>) => ({ id, type, size: "m" as const, props });
-  // Row 1: rev, visits, chart. Row 2: orders.
   const at = { catalog: grid, tree: { density: "comfortable" as const, nodes: [k("rev", "revenue"), k("vis", "visits"), m("chart", "Trend", { metric: "revenue", style: "line" }), m("list", "Orders", { status: "all", limit: 5 })] } };
-  const order = async (text: string, picks: Script[string], last: string[] = []) => { const out = await run(text, { intent: "place", ...picks }, { ...at, last }); return out.kind === "do" ? [out.label, propose(grid, [], out.ops, at.tree).nodes.map((n) => n.id).join(" ")] : out; };
-  expect(await order("revenue next to the orders list", { mover: "rev", near: "list" })).toEqual(["Move Key number, revenue next to orders", "vis chart list rev"]);
-  expect(await order("orders above revenue", { mover: "list", near: "rev" })).toEqual(["Move orders above Key number, revenue", "list vis chart rev"]);
-  expect(await order("revenue below visits", { mover: "rev", near: "vis" })).toEqual(["Move Key number, revenue below Key number, visits", "vis chart list rev"]); // on another row, not in the gap beside the chart
-  expect(await order("visits to the left of revenue", { mover: "vis", near: "rev" })).toEqual(["Move Key number, visits to the left of Key number, revenue", "vis rev chart list"]);
+  const after = async (text: string, picks: Script[string], last: string[] = []) => { const out = await run(text, { intent: "place", ...picks }, { ...at, last }); if (out.kind !== "do") throw new Error(JSON.stringify(out)); return { label: out.label, nodes: propose(grid, [], out.ops, at.tree).nodes }; };
+  const order = async (...args: Parameters<typeof after>) => { const { label, nodes } = await after(...args); return [label, nodes.map((n) => n.id).join(" ")]; };
+  /** What it looks like: a letter per widget, four to a row, each in the first gap that fits. */
+  const picture = async (...args: Parameters<typeof after>) => {
+    const rows: string[][] = [];
+    for (const n of (await after(...args)).nodes) {
+      const wide = { s: 1, m: 2, l: 4 }[n.size];
+      for (let row = 0, done = false; !done; row++) {
+        const cells = (rows[row] ??= [".", ".", ".", "."]), col = [0, 1, 2, 3].find((c) => c + wide <= 4 && cells.slice(c, c + wide).every((x) => x === "."));
+        if (col !== undefined) { cells.fill(n.id[0]!, col, col + wide); done = true; }
+      }
+    }
+    return rows.map((x) => x.join("")).join("/");
+  };
+  // It starts as rvcc/ll..
+  expect(await picture("revenue next to the orders list", { mover: "rev", near: "list" })).toMatch(/llr|rll/);
+  expect(await picture("orders above revenue", { mover: "list", near: "rev" })).toMatch(/^[^r]*l[^r]*\/.*r/);
+  expect(await run("revenue below visits", { intent: "place", mover: "rev", near: "vis" }, at)).toEqual({ kind: "cant", reason: "no-room" }); // it would slide up into the gap beside it
+  expect(await picture("visits to the left of revenue", { mover: "vis", near: "rev" })).toBe("vrcc/ll..");
+  expect(await picture("orders list beside the chart", { mover: "list", near: "chart" })).toMatch(/ccll|llcc/); // the row was full
+  expect(await picture("orders above revenue", { intent: "first", mover: "list", near: "rev", target: "rev" })).toMatch(/^[^r]*l[^r]*\/.*r/); // sounded like the top of the page
+  expect(await picture("put it under the chart", { mover: "(that)", near: "chart" }, ["vis"])).toMatch(/^[^v]*cc[^v]*\/.*v/);
   expect(await order("swap revenue and the orders list", { mover: "rev", near: "list" })).toEqual(["Swap Key number, revenue and orders", "list vis chart rev"]);
-  expect(await order("put it under the chart", { mover: "(that)", near: "chart" }, ["vis"])).toEqual(["Move Key number, visits below trend, revenue, line", "rev chart list vis"]);
-  expect(await order("low stock next to the orders list", { mover: "new LowStock", near: "list" })).toEqual(["Show low stock next to orders", "rev vis chart list low-stock"]);
-  // The chart's row is full, so the two go where they fit side by side.
-  expect(await order("orders list beside the chart", { mover: "list", near: "chart" })).toEqual(["Move orders next to trend, revenue, line", "chart list rev vis"]);
-  expect(await order("orders above revenue", { intent: "first", mover: "list", near: "rev", target: "rev" })).toEqual(["Move orders above Key number, revenue", "list vis chart rev"]); // sounded like the top of the page
+  // Two small ones always end up side by side, so there is no "above". Better to say so than to claim it's done.
+  const two = { ...at, tree: { ...at.tree, nodes: [k("rev", "revenue"), k("vis", "visits")] } };
+  expect(await run("visits above revenue", { intent: "place", mover: "vis", near: "rev" }, two)).toEqual({ kind: "cant", reason: "no-room" });
+  expect(await run("visits next to revenue", { intent: "place", mover: "vis", near: "rev" }, two)).toMatchObject({ kind: "same" });
   for (const text of ["revenue first", "revenue above everything else", "put it below the rest", "revenue before all the others"]) expect(questions({ text, ...at })).not.toHaveProperty("mover");
   expect(await interpret({ text: "put visits below the orders list", ...at }, matchWords)).toMatchObject({ kind: "do", label: "Move Key number, visits below orders" });
 });
