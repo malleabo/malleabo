@@ -59,6 +59,14 @@ it("checkRelease names the users a release would break", () => {
   expect(report.broken.map((b) => b.user)).toEqual(["ana"]);
 });
 
+it("a widget's own size and title are separate from its size and title on the screen", () => {
+  const berths = defineCatalog({ version: 1, widgets: { Berths: { about: "Berths", sizes: ["s", "l"], props: { size: ["small", "large"], title: ["Mr", "Ms"] }, defaults: { size: "small" } } } });
+  const { nodes } = propose(berths, [], [{ op: "insert", id: "b", type: "Berths" }, { op: "set", id: "b", prop: "size", value: "large" }, { op: "resize", id: "b", size: "l" }, { op: "set", id: "b", prop: "title", value: "Ms" }]);
+  expect(nodes).toEqual([{ id: "b", type: "Berths", size: "l", props: { size: "large", title: "Ms" } }]);
+  expect(() => propose(berths, [], [{ op: "insert", id: "b", type: "Berths" }, { op: "resize", id: "b", size: "m" }])).toThrow(/sizes: s, l/);
+  expect(() => propose(v1, deltas, [{ op: "set", id: "top", prop: "size", value: "l" }])).toThrow(/no prop "size"/);
+});
+
 it("sets aside saved ops that no server checked", () => {
   const ops = [null, 7, { op: "explode" }, { op: "insert" }, { op: "insert", id: "x", type: "Script" }, { op: "insert", id: "k", type: "Kpi", props: "abc" },
     { op: "insert", id: "k", type: "Kpi", props: JSON.parse('{"__proto__":{"a":1}}') }, { op: "set", id: "top", prop: "limit", value: 9e9 }, { op: "move" }, { op: "remove", id: "nope" }] as unknown as Op[];

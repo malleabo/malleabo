@@ -86,7 +86,7 @@ const numbers = (text: string) => [...text.toLowerCase().matchAll(/\d+|[a-z]+/g)
 /** A widget on the screen, as the model and the user know it. */
 function describe(node: Node, catalog: Catalog): string {
   const def = catalog.widgets[node.type]!, shown = choosable(def).filter(([p]) => node.props[p] !== undefined).map(([p, spec]) => `${words(p)} ${words(String(node.props[p]))}`);
-  return `${node.props.title ? `"${node.props.title}". ` : ""}${titled(node.type, def)}: ${def.about}${shown.length ? ` (${shown.join(", ")})` : ""}`;
+  return `${node.props.title && !def.props.title ? `"${node.props.title}". ` : ""}${titled(node.type, def)}: ${def.about}${shown.length ? ` (${shown.join(", ")})` : ""}`;
 }
 
 /** Words for a widget with these values, for labels: "kpi, revenue". */
@@ -206,7 +206,7 @@ function moveOps(move: Move, node: Node, { catalog, tree }: Request): Op[] {
   if (move === "first") return tree.nodes[0]?.id === node.id ? [] : [{ op: "move", id: node.id, after: "start" }];
   if (move === "last") return tree.nodes.at(-1)?.id === node.id ? [] : [{ op: "move", id: node.id }];
   const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
-  return to ? [{ op: "set", id: node.id, prop: "size", value: to }] : [];
+  return to ? [{ op: "resize", id: node.id, size: to }] : [];
 }
 
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */

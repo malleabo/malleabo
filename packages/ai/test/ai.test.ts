@@ -60,7 +60,7 @@ it("moves, resizes and removes what is on the screen", async () => {
   expect(await run("x", { intent: "remove", target: "revs" })).toMatchObject({ ops: [{ op: "remove", id: "revs" }] });
   expect(await run("x", { intent: "first", target: "orders" })).toMatchObject({ ops: [{ op: "move", id: "orders", after: "start" }] });
   expect(await run("x", { intent: "last", target: "orders" })).toMatchObject({ kind: "same" });
-  expect(await run("x", { intent: "bigger", target: "rev" })).toMatchObject({ ops: [{ op: "set", id: "rev", prop: "size", value: "m" }] });
+  expect(await run("x", { intent: "bigger", target: "rev" })).toMatchObject({ ops: [{ op: "resize", id: "rev", size: "m" }] });
   expect(await run("x", { intent: "bigger", target: "orders" })).toMatchObject({ kind: "same" }); // only comes in one size
   expect(await run("x", { intent: "remove", target: "(absent)" })).toMatchObject({ kind: "cant" });
 });

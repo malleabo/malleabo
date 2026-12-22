@@ -38,6 +38,7 @@ export interface Catalog {
 export type Op =
   | { op: "insert"; id: string; type: string; props?: Record<string, Value>; size?: Size; after?: string }
   | { op: "set"; id: string; prop: string; value: Value }
+  | { op: "resize"; id: string; size: Size }
   | { op: "move"; id: string; after?: string }
   | { op: "remove"; id: string }
   | { op: "density"; value: "comfortable" | "compact" };
@@ -207,7 +208,7 @@ function widget(catalog: Catalog, type: string): WidgetDef {
 }
 
 function checkProp(def: WidgetDef, prop: string, value: unknown): void {
-  const spec = prop === "title" ? { maxLength: 60 } : own(def.props, prop);
+  const spec = own(def.props, prop) ?? (prop === "title" ? { maxLength: 60 } : undefined); // a widget's own "title" comes first
   if (!spec) throw new Error(`no prop "${prop}"`);
   if (Array.isArray(spec)) {
     if (!spec.includes(value)) throw new Error(`${prop} must be ${spec.join(" | ")}`);
@@ -270,13 +271,12 @@ function apply(tree: Tree, op: Op, catalog: Catalog): void {
     place(tree, node, op.after);
   } else if (op.op === "set") {
     const def = widget(catalog, node.type);
-    if (op.prop === "size") {
-      if (!def.sizes.includes(op.value as Size)) throw new Error(`${node.type} sizes: ${def.sizes.join(", ")}`);
-      node.size = op.value as Size;
-    } else {
-      checkProp(def, op.prop, op.value);
-      node.props[op.prop] = op.value;
-    }
+    checkProp(def, op.prop, op.value);
+    node.props[op.prop] = op.value;
+  } else if (op.op === "resize") {
+    const def = widget(catalog, node.type);
+    if (!def.sizes.includes(op.size)) throw new Error(`${node.type} sizes: ${def.sizes.join(", ")}`);
+    node.size = op.size;
   } else throw new Error(`unknown op "${(op as { op: string }).op}"`);
 }
 
