@@ -310,10 +310,10 @@ export function readings(request: Request & { /** The page that "it" means, in "
       const size = move === "bigger" ? def.sizes.at(-1) : move === "smaller" ? def.sizes[0] : undefined;
       options.push({ label: `Show ${name(type, said.props, def, true)} ${where}`, ops: [{ ...add, ...(move === "first" && { after: "start" }), ...(size && { size }) }, ...also], p: p * said.p, type, props: said.props });
     }
-  // "that one": the last thing touched, or the only thing there is.
+  // "that one": the last thing touched, or the only thing there is. Not if they name something: "hide the goal".
   const pointed = tree.nodes.filter((n) => last.includes(n.id)), that = pointed.length ? pointed : tree.nodes.length === 1 ? tree.nodes : [];
   for (const node of tree.nodes) {
-    const on = chance(target, node.id) + (that.includes(node) ? chance(target, "(that)") : 0), def = catalog.widgets[node.type]!;
+    const on = chance(target, node.id) + (that.includes(node) && (best < 0.5 || POINTS.test(request.text)) ? chance(target, "(that)") : 0), def = catalog.widgets[node.type]!;
     // "unpaid orders at the top" is a move and a filter. With two widgets of a kind, the value says which one, so leave it.
     const sole = chance(target, node.id) >= 0.5 && likely(node.type) >= 0.5 && tree.nodes.filter((n) => n.type === node.type).length === 1 ? values(node.type, def, answers)?.props : undefined;
     const filter = Object.entries(sole ?? {}).filter(([k, v]) => v !== "all" && node.props[k] !== v);

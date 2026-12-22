@@ -277,7 +277,7 @@ it("opens pages, and adds and removes their pills", async () => {
   expect((await page("home", "add stock to the menu", { intent: "pin", page: "stock" })).kind).toBe("same");
   expect(await page("home", "drop stock from the menu", { intent: "unpin", page: "stock" })).toMatchObject({ ops: [{ op: "unpin", page: "stock" }] });
   expect(await page("home", "drop settings from the menu", { intent: "unpin", page: "settings" })).toEqual({ kind: "cant", reason: "locked" });
-  expect(await page("home", "stock?", { intent: { go: 0.3, show: 0.2 }, page: "stock" })).toMatchObject({ kind: "ask", options: [{ go: "stock" }] });
+  expect(await page("home", "stuff about stock", { intent: { go: 0.3, show: 0.2 }, page: "stock" })).toMatchObject({ kind: "ask", options: [{ go: "stock" }] });
 });
 
 it("a locked page says so, but its colors and the sidebar can change", async () => {
