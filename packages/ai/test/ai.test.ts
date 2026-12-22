@@ -313,6 +313,66 @@ it("knows a page by its name, whatever the model thinks", async () => {
   expect(await page("home", "MONTH-END please", { intent: "go", page: "(none)" })).toMatchObject({ go: "close" });
 });
 
+it("a page with only a sidebar around it counts as empty", async () => {
+  const at = (text: string, picks: Script[string]) => page("extra", text, picks);
+  expect(await at("orders first", { intent: "first", widget: "Orders", target: { "(absent)": 0.5, "(that)": 0.3, menu: 0.1 } })).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "Orders", after: "start" }] });
+  // The sidebar is the only thing there, so the model picks it.
+  for (const p of ["extra", "home"]) expect(await page(p, "running out first", { intent: "first", widget: { LowStock: 0.55, "Kpi: orders": 0.1 }, target: { menu: 0.7, "(absent)": 0.2 } })).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock", after: "start" }] });
+  expect(await at("sidebar to the top", { intent: "first", widget: { LowStock: 0.5 }, target: "menu" })).toMatchObject({ ops: [{ op: "dock", id: "menu", side: "top" }] });
+  expect((await at("remove it", { intent: "remove", target: "(that)" })).kind).not.toBe("do"); // the sidebar isn't "it"
+  expect(await at("hide the sidebar", { intent: "remove", target: "menu" })).toMatchObject({ ops: [{ op: "remove", id: "menu" }] });
+});
+
+it("opening a page gives it its pill, so they can find it again", async () => {
+  expect(await page("home", "show me the extra stuff", { intent: "go", page: "extra" })).toMatchObject({ kind: "do", go: "extra", ops: [{ op: "pin", page: "extra" }] });
+  expect(await page("home", "extra", {})).toMatchObject({ go: "extra", ops: [{ op: "pin", page: "extra" }] });
+  expect(await page("home", "settings", {})).toMatchObject({ go: "settings", ops: [] });
+  const parts: Script = { "add extra to my sidebar": { intent: "pin", page: "extra" }, "open it": { intent: "go" } };
+  expect(await page("home", "add extra to my sidebar and open it", { intent: "pin", page: "extra" }, parts)).toMatchObject({ go: "extra", ops: [{ op: "pin", page: "extra" }] });
+});
+
+it("adds or removes several pills at once", async () => {
+  const bare = defineCatalog({ ...paged, pages: { home: { pill: "optional" }, orders: { pill: "optional" }, stock: { pill: "optional" }, settings: { pill: "always" } } });
+  const ask = (text: string, picks: Script[string], pinned: string[] = [], script: Script = {}) => run(text, picks, { catalog: openPage(bare), tree: resolve(openPage(bare), pinned.length ? [{ id: "a", base: 3, why: "x", ops: pinned.map((page) => ({ op: "pin" as const, page })) }] : []).tree, script });
+  expect(await ask("add orders and stock to my sidebar", { intent: "pin", page: "orders", several: 0.9 })).toMatchObject({ kind: "do", label: "Add Orders and Stock to the sidebar", ops: [{ op: "pin", page: "orders" }, { op: "pin", page: "stock" }] });
+  expect(await ask("add orders and stock to my sidebar", { intent: "pin", page: "orders" }, ["orders"])).toMatchObject({ ops: [{ page: "stock" }] });
+  expect(await ask("add all the pages to my sidebar", { intent: "pin", page: "(none)" })).toMatchObject({ ops: [{ page: "home" }, { page: "orders" }, { page: "stock" }] });
+  expect(await ask("take every page out of the menu", { intent: "unpin", page: "(none)" }, ["orders", "stock"])).toMatchObject({ ops: [{ op: "unpin", page: "orders" }, { op: "unpin", page: "stock" }] }); // Settings stays
+  const parts: Script = { "add orders to my sidebar": { intent: "pin", page: "orders" }, "remove stock from it": { intent: "unpin", page: "stock" } };
+  expect(await ask("add orders to my sidebar and remove stock from it", { intent: "pin", page: "orders" }, ["stock"], parts)).toMatchObject({ ops: [{ op: "pin", page: "orders" }, { op: "unpin", page: "stock" }] });
+});
+
+it("the sidebar only counts as the widget they mean if they mention it", async () => {
+  const c = openPage(paged, "extra"), at = { catalog: c, tree: resolve(c, []).tree }, widget = { Menu: 0.45, Orders: 0.4 };
+  expect(await run("orders first", { intent: "first", widget, target: "menu" }, at)).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "Orders", after: "start" }] });
+  expect(await run("show the menu", { intent: "show", widget: "Menu" }, at)).toMatchObject({ kind: "same", label: "Show Sidebar" });
+});
+
+it("a widget's name isn't the name of the page inside it", async () => {
+  const c = openPage(defineCatalog({ ...paged, widgets: { ...paged.widgets, LowStock: { ...paged.widgets.LowStock, name: "Low stock" } } }), "home");
+  expect(await run("low stock first", { intent: { order: 0.5, first: 0.4 }, widget: "LowStock", target: "(absent)", moved: "stock", spot: "first" }, { catalog: c, tree: resolve(c, []).tree })).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock", after: "start" }] });
+});
+
+it("puts the pills in another order", async () => {
+  const c = openPage(paged, "home"), { tree } = resolve(c, []); // home, stock, close, settings
+  const order = async (text: string, picks: Script[string]) => { const out = await run(text, picks, { catalog: c, tree }); return out.kind === "do" ? [out.label, propose(c, [], out.ops, tree).pills!.join(" "), out.ops.length] : out; };
+  expect(await order("stock first in my sidebar", { intent: "order", moved: "stock", spot: "first" })).toEqual(["Move Stock to the top of the sidebar", "stock home close settings", 1]);
+  expect(await order("home at the end of the menu", { intent: "order", moved: "home", spot: "last" })).toEqual(["Move Home to the end of the sidebar", "stock close settings home", expect.any(Number)]);
+  expect(await order("settings above stock", { intent: "order", moved: "settings", spot: "above stock" })).toEqual(["Move Settings above Stock", "home settings stock close", 1]);
+  expect(await order("stock below month end", { intent: "order", moved: "stock", spot: "below close" })).toEqual(["Move Stock below Month end", "home close stock settings", 1]);
+  expect(await order("swap home and settings", { intent: "order", moved: "home", spot: "swap settings" })).toEqual(["Swap Home and Settings", "settings stock close home", expect.any(Number)]);
+  expect(await order("sort the menu", { intent: "order", spot: "alphabet" })).toEqual(["Sort the sidebar by name", "home close settings stock", expect.any(Number)]);
+  expect(await order("extra first in the menu", { intent: "order", moved: "extra", spot: "first" })).toEqual(["Move Extra to the top of the sidebar", "extra home stock close settings", 1]); // gets its pill too
+  // Two names: the model may not say which one moves, but the landmark does.
+  expect(await order("move home below stock", { intent: "order", moved: "(none)", spot: "below stock" })).toEqual(["Move Home below Stock", "stock home close settings", 1]);
+  expect(await order("swap home and stock", { intent: "order", moved: { home: 0.5, stock: 0.5 }, spot: { "swap stock": 0.5, "swap home": 0.4 } })).toEqual(["Swap Home and Stock", "stock home close settings", 1]);
+  // No page in it, so it is about the widgets.
+  expect(await run("trend first", { intent: { order: 0.5, first: 0.4 }, widget: "Trend: revenue", target: "revs", moved: "stock", spot: "first" }, { catalog: c, tree })).toMatchObject({ ops: [{ op: "move", id: "revs", after: "start" }] });
+  // Heard as moving the sidebar itself, but it names a page.
+  expect(await order("put stock at the top of the sidebar", { intent: "first", target: "menu" })).toEqual(["Move Stock to the top of the sidebar", "stock home close settings", 1]);
+  expect(await order("home first", { intent: "order", moved: "home", spot: "first" })).toEqual({ kind: "same", label: "Move Home to the top of the sidebar" });
+});
+
 it("just the name of a page opens it, without asking the model", async () => {
   for (const text of ["Month end", "month-end page", "the stock tab please"]) {
     const { decide, asked } = scripted({}), c = openPage(paged, "home");

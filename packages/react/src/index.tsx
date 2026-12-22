@@ -227,7 +227,8 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
   const undo = useCallback(async () => {
     const newest = latest.current.at(-1);
     await change(() => store.undo(scope.key));
-    if (newest?.page !== undefined && newest.page !== mine.page && mine.pages && Object.hasOwn(mine.pages, newest.page) && newest.ops.some((op) => changesPage(mine, tree, op))) go(newest.page);
+    // Back to where the change was made: to see it undone, or because it came from opening this page.
+    if (newest?.page !== undefined && newest.page !== mine.page && mine.pages && Object.hasOwn(mine.pages, newest.page) && newest.ops.some((op) => changesPage(mine, tree, op) || (op.op === "pin" && op.page === mine.page))) go(newest.page);
   }, [store, scope, change, mine, tree, go]);
 
   const last = useRef<{ scope: object; ids: string[] } | null>(null); // so "make that bigger" has something to mean
@@ -292,11 +293,17 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
   const nav = useMemo((): Nav => {
     const pages = listPages(mine, shown), named = (id: string) => pages.find((p) => p.id === id)!;
     return {
-      page: pages.find((p) => p.id === mine.page), pages, pills: (shown.pills ?? []).map(named), open: go,
+      page: pages.find((p) => p.id === mine.page), pages, pills: (shown.pills ?? []).map(named),
+      open(page) {
+        const info = pages.find((p) => p.id === page);
+        go(page);
+        // It gets its pill, so they can find it again. If that can't be saved, the page still opens.
+        if (info?.movable && !info.pinned && enabled) commit([{ op: "pin", page }], `Open ${info.name}`).catch(() => {});
+      },
       pin: async (page, after) => void (await commit([{ op: "pin", page, ...(after !== undefined && { after }) }], `Add ${named(page).name} to the sidebar`)),
       unpin: async (page) => void (await commit([{ op: "unpin", page }], `Take ${named(page).name} out of the sidebar`)),
     };
-  }, [mine, shown, go, commit]);
+  }, [mine, shown, go, commit, enabled]);
 
   return {
     ready, error, nav, tree: shown, conflicts, deltas, catalog: mine, commit, ask, preview, previewing, choose, undo,

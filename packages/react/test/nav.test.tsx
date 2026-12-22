@@ -94,6 +94,19 @@ it("undo opens the page the change was on", async () => {
   expect(ui.nav.page?.id).toBe("stock"); // a pill isn't on any one page
 });
 
+it("opening a page adds its pill, and undo takes both back", async () => {
+  const store = memoryStore();
+  await show({ store });
+  expect(pills()).not.toContain("Month end");
+  await act(async () => ui.nav.open("close"));
+  expect(pills()).toEqual(["Home", "Stock", "Settings", "[Month end]"]);
+  await act(async () => ui.nav.open("home"));
+  await act(async () => ui.nav.open("close"));
+  expect(ui.deltas).toHaveLength(1);
+  await act(async () => ui.undo());
+  expect([ui.nav.page?.id, pills()]).toEqual(["home", ["[Home]", "Stock", "Settings"]]);
+});
+
 it("asking can open a page, and the router can decide which one is open", async () => {
   const store = memoryStore(), sent: (string | undefined)[] = [];
   const ask: Ask = async ({ page }) => { sent.push(page); return { kind: "do", label: "Open Stock", ops: [], go: "stock", p: 0.9 }; };

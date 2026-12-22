@@ -9,6 +9,7 @@ export interface Nav {
   pages: PageInfo[];
   /** The pages with a pill, in the user's order. */
   pills: PageInfo[];
+  /** Opens a page. If its pill can be added and isn't there, it is added. */
   open(page: string): void;
   /** Adds a pill, or moves it. `after` is another page, or "start". */
   pin(page: string, after?: string): Promise<void>;

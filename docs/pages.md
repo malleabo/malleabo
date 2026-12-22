@@ -35,7 +35,7 @@ Use `pages` instead of `base`. The first page opens first.
 | `pill` | At first | Users can |
 | --- | --- | --- |
 | `true` (the default) | There | Remove it, and add it back |
-| `"optional"` | Not there | Add it |
+| `"optional"` | Not there | Add it. Opening the page adds it too. |
 | `"always"` | There | Not remove it |
 | `false` | Never there | Only open the page by asking, or from your own links |
 
@@ -53,7 +53,8 @@ If you lock a page later, edits users made to it are kept but not shown, and are
 These work without more setup:
 
 - "open orders", "back to the overview"
-- "add marketing to my sidebar", "I don't need the orders tab"
+- "add marketing to my sidebar", "add orders and stock", "add all the pages", "I don't need the orders tab"
+- "put stock first in my sidebar", "move orders below stock", "swap orders and stock", "sort the menu by name"
 - "put the sidebar on the right", "hide the sidebar"
 
 A request to change a locked page returns `{ kind: "cant", reason: "locked" }`. Opening a page returns `do` with `go: "orders"`, and `ui.ask` opens it for you.
@@ -97,7 +98,7 @@ Give it `props: { look: ["words", "icons"] }`, and users can change how it looks
 | `page` | The open page |
 | `pages` | Every page this user may have |
 | `pills` | Those with a pill, in the user's order |
-| `open(page)` | Opens a page |
+| `open(page)` | Opens a page, and adds its pill if it can have one |
 | `pin(page, after?)` | Adds a pill, or moves it after another one. `"start"` puts it first. |
 | `unpin(page)` | Removes a pill |
 
