@@ -1,6 +1,10 @@
 import type { Answer, Decider, Question } from "./index.js";
 
 const INTENTS: [string, RegExp][] = [
+  ["pin", /\b(add|put|pin)\b.*\b(sidebar|menu)\b/],
+  ["unpin", /\b(remove|hide|take|drop|unpin)\b.+\b(from|out of|off)\b.*\b(sidebar|menu)\b/],
+  ["dock", /\b(to|on|at) the (left|right|top|bottom)\b/],
+  ["go", /\b(open|go to|take me|back to)\b/],
   ["screen", /\b(compact|tighter|roomier|undo|go back|clear everything|start over|dark|light)\b/],
   ["remove", /\b(remove|hide|drop|delete|lose|without|get rid)\b/],
   ["bigger", /\b(bigger|larger|enlarge)\b/],

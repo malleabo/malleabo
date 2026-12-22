@@ -19,6 +19,7 @@ The landing page, docs and live demo are in the separate `website` repo.
 | --- | --- |
 | [Add it to your app](docs/guide.md) | One screen, step by step, with a diagram and a checklist |
 | [Example app](examples/acme) | Express, React and Vite. `npm install && npm run example` |
+| [Pages and a sidebar](docs/pages.md) | Prepared pages, locked or malleable, and a sidebar that can be a widget |
 | [Reference](docs/reference.md) | Every option, op and store |
 | [Asking](docs/asking.md) | How requests are understood, models, and describing widgets |
 | [Access](docs/access.md) | Who may have what |

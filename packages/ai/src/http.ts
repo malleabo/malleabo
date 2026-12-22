@@ -1,9 +1,9 @@
 /** The route that turns a user's words into a change. It holds the model's key and applies the user's access. */
-import { resolve, restrict, type Catalog, type Delta, type Grants } from "@malleabo/core";
+import { openPage, resolve, restrict, type Catalog, type Delta, type Grants } from "@malleabo/core";
 import { interpret, LIMITS, type Decider, type Limits, type Outcome } from "./index.js";
 
 /** Sends what the user typed, with their saved edits, and gets back what to do. */
-export type Ask = (input: { text: string; deltas: readonly Delta[]; last: readonly string[]; version: number }) => Promise<Outcome>;
+export type Ask = (input: { text: string; deltas: readonly Delta[]; last: readonly string[]; version: number; page?: string }) => Promise<Outcome>;
 
 export interface AskHandlerOptions {
   catalog: Catalog;
@@ -30,8 +30,8 @@ function parse(body: string): Parameters<Ask>[0] | null {
   try {
     const b: unknown = JSON.parse(body);
     if (!record(b) || typeof b.text !== "string" || !b.text.trim() || b.text.length > MAX_TEXT || typeof b.version !== "number") return null;
-    if (!Array.isArray(b.deltas) || !b.deltas.every(isDelta) || !Array.isArray(b.last) || !b.last.every((x) => typeof x === "string")) return null;
-    return { text: b.text.trim(), deltas: b.deltas, last: b.last, version: b.version };
+    if (!Array.isArray(b.deltas) || !b.deltas.every(isDelta) || !Array.isArray(b.last) || !b.last.every((x) => typeof x === "string") || !["undefined", "string"].includes(typeof b.page)) return null;
+    return { text: b.text.trim(), deltas: b.deltas, last: b.last, version: b.version, ...(typeof b.page === "string" && { page: b.page }) };
   } catch {
     return null;
   }
@@ -50,7 +50,12 @@ export function createAskHandler({ catalog, decide, user, access, allow, about, 
     const text = await request.text(), input = text.length <= MAX_BODY ? parse(text) : null;
     if (!input) return json(400, { error: "That isn't a valid request." });
     if (input.version !== catalog.version) return json(422, { error: "The app was updated. Reload and try again." });
-    const mine = access ? restrict(catalog, await access(request)) : catalog;
+    let mine = access ? restrict(catalog, await access(request)) : catalog;
+    try {
+      mine = openPage(mine, input.page);
+    } catch {
+      return json(422, { error: "That page isn't available." });
+    }
     if (allow && !(await allow(id, request))) return json(429, { error: "You've reached the limit for now. Try again later." });
     try {
       return json(200, await interpret({ text: input.text, catalog: mine, tree: resolve(mine, input.deltas).tree, last: input.last, ...(about && { about }), ...(place && { place }) }, decide, limits));

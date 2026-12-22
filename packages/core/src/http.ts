@@ -1,5 +1,5 @@
 /** Connects the browser to your API. Built on fetch, Request and Response, so it runs in any modern framework. */
-import { propose, restrict, StaleError, type Catalog, type Delta, type DeltaStore, type Grants } from "./index.js";
+import { openPage, propose, restrict, StaleError, type Catalog, type Delta, type DeltaStore, type Grants } from "./index.js";
 
 /** Most characters one request may hold. A delta is usually a few hundred. */
 const MAX_BODY = 64_000;
@@ -48,19 +48,19 @@ export function createHandler({ catalog, store, app, user, access }: HandlerOpti
       return json(200, { ok: true });
     }
     const { delta, seen } = body ?? {};
-    if (typeof delta?.id !== "string" || delta.id.length > 64 || typeof delta.why !== "string" || (seen !== null && typeof seen !== "string") || !Array.isArray(delta.ops) || delta.ops.length > 100)
+    if (typeof delta?.id !== "string" || delta.id.length > 64 || typeof delta.why !== "string" || (seen !== null && typeof seen !== "string") || !Array.isArray(delta.ops) || delta.ops.length > 100 || !["undefined", "string"].includes(typeof delta.page))
       return json(400, { error: "That isn't a valid delta." });
     if (delta.base !== catalog.version) return json(422, { error: "The app was updated. Reload and try again." });
     const mine = access ? restrict(catalog, await access(request)) : catalog, saved = await store.list(key);
     // The store checks this too, but an edit made for an older screen may not fit this one, and that isn't the reason.
     if ((saved.at(-1)?.id ?? null) !== seen) return json(409, { error: new StaleError().message });
     try {
-      propose(mine, saved, delta.ops);
+      propose(openPage(mine, delta.page), saved, delta.ops);
     } catch (e) {
       return json(422, { error: (e as Error).message });
     }
     try {
-      const clean: Delta = { id: delta.id, base: delta.base, why: delta.why.slice(0, 90), ops: delta.ops };
+      const clean: Delta = { id: delta.id, base: delta.base, why: delta.why.slice(0, 90), ...(delta.page !== undefined && { page: delta.page }), ops: delta.ops };
       await store.append(key, clean, seen);
     } catch (e) {
       if (e instanceof StaleError) return json(409, { error: e.message });

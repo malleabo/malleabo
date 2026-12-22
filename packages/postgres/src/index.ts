@@ -13,6 +13,7 @@ export const schema = `create table if not exists malleabo_deltas (
   id text not null,
   base integer not null,
   why text not null,
+  page text,
   ops jsonb not null,
   off boolean not null default false,
   created_at timestamptz not null default now(),
@@ -20,7 +21,7 @@ export const schema = `create table if not exists malleabo_deltas (
   unique (app, user_id, id)
 )`;
 
-const toDelta = (r: any): Delta => ({ id: r.id, base: r.base, why: r.why, ops: r.ops, off: r.off });
+const toDelta = (r: any): Delta => ({ id: r.id, base: r.base, why: r.why, ...(r.page !== null && { page: r.page }), ops: r.ops, off: r.off });
 
 export function postgresStore(db: Queryable): DeltaStore {
   return {
@@ -31,12 +32,12 @@ export function postgresStore(db: Queryable): DeltaStore {
     async append({ app, user }, d, seen) {
       // Two devices saving at once pick the same seq, so the primary key lets only one through.
       const { rows } = await db.query(
-        `insert into malleabo_deltas (app, user_id, seq, id, base, why, ops)
-         select $1::text, $2::text, coalesce(max(seq) + 1, 0), $4::text, $5::integer, $6::text, $7::jsonb
+        `insert into malleabo_deltas (app, user_id, seq, id, base, why, ops, page)
+         select $1::text, $2::text, coalesce(max(seq) + 1, 0), $4::text, $5::integer, $6::text, $7::jsonb, $8::text
          from malleabo_deltas where app = $1 and user_id = $2
          having (array_agg(id order by seq desc))[1] is not distinct from $3::text
          on conflict do nothing returning seq`,
-        [app, user, seen, d.id, d.base, d.why, JSON.stringify(d.ops)],
+        [app, user, seen, d.id, d.base, d.why, JSON.stringify(d.ops), d.page ?? null],
       );
       if (!rows.length) throw new StaleError();
     },

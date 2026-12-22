@@ -29,8 +29,10 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 9. Access fails closed: a missing, unknown or odd grant allows less, never more. The manifest is for a good experience; `allows()` in the data endpoint is the lock.
 10. A restricted catalog replays edits on the full one and hides the rest at the end, so an edit placed next to a hidden widget still works.
 11. The model only picks from options that code wrote. Never let it write ops, ids or values.
-12. `examples/acme` is the code in `docs/guide.md`. Change them together.
-13. Changing a question in `packages/ai` changes accuracy. Measure with `bench.js` in the `model` repo: tune on `dev`, and look at `test` once at the end.
+12. Context sent to the model pulls its answer. The last change and the current page are only mentioned when the user points ("it", "this page"), because they used to stand in for what the user named.
+13. Settings, pills and side widgets belong to the whole app, the rest to one page. `changesPage` decides which.
+14. `examples/acme` is the code in `docs/guide.md`. Change them together.
+15. Changing a question in `packages/ai` changes accuracy. Measure with `bench.js` in the `model` repo: tune on `dev`, and look at `test` once at the end.
 
 ## Decided
 

@@ -21,6 +21,7 @@ export const access = defineAccess<User>(catalog, (user) => ({
 - `true` allows the whole widget, `false` none of it.
 - An object limits some props: a list of values, or `{ min, max }` for a number range. Props you don't mention aren't limited. Free-text props can't be limited.
 - **A widget you leave out is not allowed**, so a new widget stays hidden until you add it here.
+- If your app has [pages](pages.md#access), list those too: `"page:orders": true`.
 - A name or value that isn't in the catalog throws, because a misspelled limit would limit nothing.
 
 `user` here is your own user object. That differs from `user` in the handlers, which returns only an id.

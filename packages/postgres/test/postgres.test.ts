@@ -11,7 +11,9 @@ it("stores, orders, toggles and undoes deltas per user", async () => {
   const store = postgresStore(db), ana = { app: "shop", user: "ana" }, bo = { app: "shop", user: "bo" };
   await store.append(ana, delta("one"), null);
   await store.append(ana, delta("two"), "one");
-  await store.append(bo, delta("one"), null);
+  await store.append(bo, { ...delta("one"), page: "orders" }, null);
+  expect((await store.list(bo))[0]!.page).toBe("orders");
+  expect((await store.list(ana))[0]).not.toHaveProperty("page");
   await expect(store.append(ana, delta("late"), "one")).rejects.toThrow(StaleError);
   await expect(store.append(ana, delta("late"), null)).rejects.toThrow(StaleError);
 

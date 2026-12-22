@@ -1,8 +1,10 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { propose, resolve, restrict, type Catalog, type Conflict, type Delta, type DeltaStore, type Grants, type Key, type Op, type Size, type Tree } from "@malleabo/core";
+import { changesPage, listPages, openPage, propose, resolve, restrict, type Catalog, type Conflict, type Delta, type DeltaStore, type Grants, type Key, type Node, type Op, type Side, type Size, type Tree } from "@malleabo/core";
 import type { Ask, Outcome, Suggestion } from "@malleabo/ai";
+import { NavContext, type Nav } from "./nav.js";
 
-export { catalogFrom, malleable, type AppOptions, type Malleable, type MalleableOptions } from "./malleable.js";
+export { catalogFrom, malleable, type AppOptions, type Malleable, type MalleableOptions, type Placed } from "./malleable.js";
+export { Sidebar, useNav, type Nav, type SidebarProps } from "./nav.js";
 export { AskBar, says, type AskBarProps } from "./ask-bar.js";
 
 /** One React component per widget name in the catalog. */
@@ -33,10 +35,18 @@ export interface SurfaceProps {
   gap?: number;
   /** Below this width in pixels, small widgets take half the row and the others all of it. Defaults to 640. */
   narrow?: number;
+  /** `ui.nav`, so a sidebar widget knows the pages. */
+  nav?: Nav;
+  /** Your own content for a page that you draw yourself. It takes the place of the grid. */
+  children?: ReactNode;
 }
 
-/** Draws a resolved tree on a 12 column grid: small is 3 columns, medium 6 and large 12. */
-export function Surface({ tree, components, app = {}, className, gap = 16, narrow = 640 }: SurfaceProps) {
+/**
+ * Draws a resolved tree on a 12 column grid: small is 3 columns, medium 6 and large 12. Side widgets go around
+ * the grid, or above it when there is little room.
+ */
+export function Surface({ tree, components, app = {}, className, gap: wide = 16, narrow = 640, nav, children }: SurfaceProps) {
+  const own = children !== undefined && children !== null && children !== false, framed = own || tree.nodes.some((n) => n.side), gap = tree.density === "compact" ? wide / 2 : wide;
   const box = useRef<HTMLDivElement>(null), [small, setSmall] = useState(false), span = small ? NARROW : WIDE;
   useEffect(() => {
     const element = box.current;
@@ -45,20 +55,34 @@ export function Surface({ tree, components, app = {}, className, gap = 16, narro
     watch.observe(element);
     return () => watch.disconnect();
   }, [narrow]);
-  return (
-    <div ref={box} className={className} data-density={tree.density} {...Object.fromEntries(Object.entries(tree.settings ?? {}).map(([name, value]) => [`data-${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, String(value)]))} style={{ display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: tree.density === "compact" ? gap / 2 : gap }}>
-      {tree.nodes.map((node) => {
-        const Widget = Object.hasOwn(components, node.type) ? components[node.type] : undefined;
-        const names: readonly string[] = (Widget as any)?.malleable?.fixed ?? [];
-        const fixed = Object.fromEntries(names.map((name) => [name, app[name]]));
-        return (
-          <section key={node.id} data-widget={node.type} data-size={node.size} style={{ gridColumn: `span ${span[node.size]}` }}>
-            <Guard>{Widget ? <Widget {...node.props} {...fixed} /> : <p>No component for {node.type}</p>}</Guard>
-          </section>
-        );
-      })}
+  const draw = (node: Node) => {
+    const Widget = Object.hasOwn(components, node.type) ? components[node.type] : undefined;
+    const names: readonly string[] = (Widget as any)?.malleable?.fixed ?? [];
+    const fixed = Object.fromEntries(names.map((name) => [name, app[name]]));
+    return (
+      <section key={node.id} data-widget={node.type} data-size={node.size} data-side={node.side} style={node.side ? { flex: "none" } : { gridColumn: `span ${span[node.size]}` }}>
+        <Guard>{Widget ? <Widget {...node.props} {...fixed} /> : <p>No component for {node.type}</p>}</Guard>
+      </section>
+    );
+  };
+  const at = (side: Side) => tree.nodes.filter((n) => n.side === side).map(draw), column = { display: "flex", flexDirection: "column", gap } as const;
+  const grid = { display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap }, onPage = () => tree.nodes.filter((n) => !n.side).map(draw);
+  const drawn = (
+    <div ref={box} className={className} data-density={tree.density} {...Object.fromEntries(Object.entries(tree.settings ?? {}).map(([name, value]) => [`data-${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, String(value)]))} style={framed ? column : grid}>
+      {framed ? (
+        <>
+          {at("top")}
+          <div style={{ display: "flex", flexDirection: small ? "column" : "row", gap }}>
+            {at("left")}
+            {own ? <div data-page="" style={{ flex: 1, minWidth: 0 }}>{children}</div> : <div data-page="" style={{ ...grid, flex: 1, minWidth: 0, alignContent: "start" }}>{onPage()}</div>}
+            {at("right")}
+          </div>
+          {at("bottom")}
+        </>
+      ) : onPage()}
     </div>
   );
+  return nav ? <NavContext.Provider value={nav}>{drawn}</NavContext.Provider> : drawn;
 }
 
 export interface MalleaboUI {
@@ -91,6 +115,9 @@ export interface MalleaboUI {
   /** Does one of the suggestions from `ask`. */
   choose(suggestion: Suggestion, text: string): Promise<void>;
   commit(ops: Op[], why: string): Promise<Tree>;
+  /** The app's pages and their pills. Empty if the catalog has no pages. */
+  nav: Nav;
+  /** Removes the newest change. If it was made on another page, that page opens, so the user sees it. */
   undo(): Promise<void>;
   setOff(id: string, off: boolean): Promise<void>;
 }
@@ -106,6 +133,10 @@ export interface MalleaboOptions extends Key {
   access?: Grants | (() => Promise<Grants>) | null;
   /** `httpAsk(url)` lets users change the screen by typing. Create it once, like the store. */
   ask?: Ask;
+  /** The page to show, if your router decides. Leave it out to start on the first one. */
+  page?: string;
+  /** Called when the user opens a page. If you pass `page`, change it here. */
+  onPage?(page: string): void;
   /** How long to wait for a pause in typing before a preview, in milliseconds. Defaults to 250. */
   pause?: number;
   /** Your kill switch: false shows the base UI and saves nothing. */
@@ -159,7 +190,18 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
 
   // `access: session?.access` is undefined while the session loads. That must not mean "no limits".
   const open = !("access" in options), may = fetchAccess ? grants : (access as Grants | null | undefined);
-  const mine = useMemo(() => (open ? catalog : restrict(catalog, may ?? {})), [catalog, open, may]);
+  const [chosen, setChosen] = useState<string>(), wanted = options.page ?? chosen;
+  const mine = useMemo(() => {
+    const allowed = open ? catalog : restrict(catalog, may ?? {});
+    // A page this user may not have, or that is gone, falls back to their first one.
+    return openPage(allowed, wanted !== undefined && allowed.pages && Object.hasOwn(allowed.pages, wanted) ? wanted : undefined);
+  }, [catalog, open, may, wanted]);
+  const { onPage } = options;
+  const go = useCallback((page: string) => {
+    if (!mine.pages || !Object.hasOwn(mine.pages, page)) throw new Error(`no page "${page}"`);
+    setChosen(page);
+    onPage?.(page);
+  }, [mine, onPage]);
 
   /** Runs a change to the saved edits, then loads them again. */
   const change = useCallback(async (save: () => Promise<void>) => {
@@ -175,21 +217,28 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
     async (ops: Op[], why: string): Promise<Tree> => {
       if (!enabled) throw new Error("Customizing is switched off.");
       const tree = propose(mine, latest.current, ops);
-      await change(() => store.append(scope.key, { id: crypto.randomUUID(), base: mine.version, why, ops }, latest.current.at(-1)?.id ?? null));
+      await change(() => store.append(scope.key, { id: crypto.randomUUID(), base: mine.version, why, ...(mine.page !== undefined && { page: mine.page }), ops }, latest.current.at(-1)?.id ?? null));
       return tree;
     },
     [mine, store, scope, change, enabled],
   );
 
   const { tree, conflicts } = useMemo(() => resolve(mine, deltas), [mine, deltas]);
-  const undo = useCallback(() => change(() => store.undo(scope.key)), [store, scope, change]);
+  const undo = useCallback(async () => {
+    const newest = latest.current.at(-1);
+    await change(() => store.undo(scope.key));
+    if (newest?.page !== undefined && newest.page !== mine.page && mine.pages && Object.hasOwn(mine.pages, newest.page) && newest.ops.some((op) => changesPage(mine, tree, op))) go(newest.page);
+  }, [store, scope, change, mine, tree, go]);
 
   const last = useRef<{ scope: object; ids: string[] } | null>(null); // so "make that bigger" has something to mean
-  const choose = useCallback(async ({ ops, undo: back }: Suggestion, text: string) => {
+  const choose = useCallback(async ({ ops, undo: back, go: page }: Suggestion, text: string) => {
     if (back) return latest.current.length ? undo() : undefined;
-    await commit(ops, text.slice(0, 90));
-    last.current = { scope, ids: ops.flatMap((op) => (op.op === "density" || op.op === "setting" || op.op === "remove" ? [] : [op.id])) };
-  }, [commit, undo, scope]);
+    if (ops.length) {
+      await commit(ops, text.slice(0, 90));
+      last.current = { scope, ids: ops.flatMap((op) => ("id" in op && op.op !== "remove" ? [op.id] : [])) };
+    }
+    if (page !== undefined) go(page);
+  }, [commit, undo, scope, go]);
   const { ask: listen } = options;
 
   /** Asks once per text and screen, so a preview and the request that follows share one answer. */
@@ -199,7 +248,7 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
     if (!enabled) throw new Error("Customizing is switched off.");
     const seen = JSON.stringify([text, latest.current.map((d) => [d.id, d.off])]), was = heard.current;
     if (was?.scope === scope && was.catalog === mine && was.seen === seen) return was.answer;
-    const answer = listen({ text, deltas: latest.current, last: last.current?.scope === scope ? last.current.ids : [], version: mine.version });
+    const answer = listen({ text, deltas: latest.current, last: last.current?.scope === scope ? last.current.ids : [], version: mine.version, ...(mine.page !== undefined && { page: mine.page }) });
     heard.current = { scope, catalog: mine, seen, answer };
     answer.catch(() => { if (heard.current?.answer === answer) heard.current = null; });
     return answer;
@@ -240,8 +289,17 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
     }
   }, [previewing, tree, mine, deltas]);
 
+  const nav = useMemo((): Nav => {
+    const pages = listPages(mine, shown), named = (id: string) => pages.find((p) => p.id === id)!;
+    return {
+      page: pages.find((p) => p.id === mine.page), pages, pills: (shown.pills ?? []).map(named), open: go,
+      pin: async (page, after) => void (await commit([{ op: "pin", page, ...(after !== undefined && { after }) }], `Add ${named(page).name} to the sidebar`)),
+      unpin: async (page) => void (await commit([{ op: "unpin", page }], `Take ${named(page).name} out of the sidebar`)),
+    };
+  }, [mine, shown, go, commit]);
+
   return {
-    ready, error, tree: shown, conflicts, deltas, catalog: mine, commit, ask, preview, previewing, choose, undo,
+    ready, error, nav, tree: shown, conflicts, deltas, catalog: mine, commit, ask, preview, previewing, choose, undo,
     reload: useCallback(() => load(true), [load]),
     setOff: useCallback((id: string, off: boolean) => change(() => store.setOff(scope.key, id, off)), [store, scope, change]),
   };

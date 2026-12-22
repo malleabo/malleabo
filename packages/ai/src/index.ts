@@ -5,7 +5,7 @@
  * questions from the catalog and the current screen, the model picks answers, and code turns the answers
  * into ops. The model never writes anything, so it can't ask for a widget or a value that doesn't exist.
  */
-import { propose, type Catalog, type Node, type Op, type PropSpec, type Tree, type Value, type WidgetDef } from "@malleabo/core";
+import { changesPage, listPages, propose, type Catalog, type Node, type Op, type PropSpec, type Tree, type Value, type WidgetDef } from "@malleabo/core";
 
 /* ---------- decision models ---------- */
 
@@ -23,9 +23,11 @@ export type Decider = (state: unknown, questions: Record<string, Question>) => P
 /** One change in plain words, ready to apply. */
 export interface Suggestion {
   label: string;
-  /** Empty for "undo", which isn't an op. */
+  /** Empty for "undo" and for opening a page, which aren't ops. */
   ops: Op[];
   undo?: true;
+  /** Open this page, after making the changes. */
+  go?: string;
   p: number;
 }
 export type Outcome =
@@ -37,13 +39,14 @@ export type Outcome =
   | { kind: "same"; label: string }
   /**
    * `missing`: this app, or this user's part of it, doesn't have that. `absent`: they want something gone or
-   * changed that isn't on their screen. `off-topic`: not something a screen can do.
+   * changed that isn't on their screen. `locked`: they may not change that, such as a page that isn't malleable.
+   * `off-topic`: not something a screen can do.
    */
-  | { kind: "cant"; reason: "missing" | "absent" | "off-topic" };
+  | { kind: "cant"; reason: "missing" | "absent" | "locked" | "off-topic" };
 
 export interface Request {
   text: string;
-  /** The user's own catalog and screen: `ui.catalog` and `ui.tree`. */
+  /** The user's own catalog, opened on the page they are on, and that screen: `ui.catalog` and `ui.tree`. */
   catalog: Catalog;
   tree: Tree;
   /** Ids of the widgets the last change touched, so "make that bigger" has something to mean. */
@@ -116,18 +119,28 @@ function variants(type: string, def: WidgetDef): { key: string; prop?: string; v
   return [base, ...spec.map((value) => ({ key: `${type}: ${value}`, prop, value, text: `${titled(type, def)}, ${meaning(def, prop, value) ? `${words(String(value))}: ${meaning(def, prop, value)}` : `${words(prop)} ${words(String(value))}. ${def.about}`}` }))];
 }
 
+/** Pages to choose from. With only one, there is nowhere to go. */
+const pagesOf = ({ catalog, tree }: Request) => { const pages = listPages(catalog, tree); return pages.length > 1 ? pages : []; };
+/** Widgets that can be on more than one side. */
+const dockable = (catalog: Catalog) => Object.entries(catalog.widgets).filter(([, def]) => (def.sides?.length ?? 0) > 1);
+
 /* ---------- questions ---------- */
 
 /** Every question about one request. All are answered together, in one call. */
-export function questions({ text, catalog, tree }: Request): Record<string, Question> {
+export function questions(request: Request): Record<string, Question> {
+  const { text, catalog, tree } = request, pages = pagesOf(request), sided = dockable(catalog), sides = [...new Set(sided.flatMap(([, def]) => def.sides!))];
+  const side = Object.entries(catalog.widgets).filter(([, def]) => def.sides).map(([type, def]) => titled(type, def));
   const settings = Object.entries(catalog.settings ?? {});
   const widgets = Object.entries(catalog.widgets), out: Record<string, Question> = {
     intent: {
       type: "choice",
       instructions: "The user typed this into their dashboard. What should happen to the dashboard?",
       criteria: {
-        show: "Show something, or change what a widget shows: which items, which period, how many, what kind of chart. Any topic, question, worry or problem that a widget would inform them about counts",
+        show: `Show something, or change what a widget shows: which items, which period, how many, what kind of chart. Any topic, question, worry or problem that a widget would inform them about counts${side.length ? `. So does bringing back the ${side.join(" or ")}` : ""}`,
         ...Object.fromEntries(Object.entries(MOVES).map(([k, [meaning]]) => [k, meaning])),
+        ...(pages.length && { go: `Open another page. They name one of the app's pages (${pages.map((p) => p.name).join(", ")}) or ask to go there` }),
+        ...(pages.some((p) => p.movable) && { pin: "Add a page to the sidebar or menu. They mention the sidebar, menu or tabs", unpin: "Take a page out of the sidebar or menu, or remove its tab" }),
+        ...(sided.length && { dock: `Move the ${sided.map(([type, def]) => titled(type, def)).join(" or ")} to another side of the screen: ${sides.join(", ")}` }),
         screen: `Change the screen as a whole: tighter, roomier, undo, or wipe everything${settings.map(([, s]) => `. Or its ${s.about}: ${s.values.map((v) => words(String(v))).join(", ")}`).join("")}`,
         other: "Nothing. They want advice, a reason why, a prediction, a file, small talk, or a job done in the business, such as sending, paying, booking or cancelling",
       },
@@ -150,8 +163,15 @@ export function questions({ text, catalog, tree }: Request): Record<string, Ques
         "(absent)": "Something that isn't on the screen",
       },
     };
+  if (pages.length)
+    out.page = {
+      type: "choice",
+      instructions: "Which page of the app do they name?",
+      criteria: { ...Object.fromEntries(pages.map((p) => [p.id, p.about ? `${p.name}: ${p.about}` : p.name])), "(none)": "They don't name a page, or it isn't in this list" },
+    };
+  if (sided.length) out.side = { type: "choice", instructions: "Which side of the screen do they name?", criteria: { ...Object.fromEntries(sides.map((s) => [s, s])), "(unsaid)": "They don't name a side" } };
   for (const [name, { about, values }] of settings)
-    out[`page:${name}`] = {
+    out[`setting:${name}`] = {
       type: "choice",
       instructions: `Which ${about} do they ask for?`,
       criteria: { ...Object.fromEntries(values.map((v) => [String(v), words(String(v))])), "(unsaid)": `They don't mention the ${about}` },
@@ -222,20 +242,38 @@ function show(type: string, props: Record<string, Value>, { catalog, tree, place
 
 function moveOps(move: Move, node: Node, { catalog, tree }: Request): Op[] {
   if (move === "remove") return [{ op: "remove", id: node.id }];
-  if (move === "first") return tree.nodes[0]?.id === node.id ? [] : [{ op: "move", id: node.id, after: "start" }];
-  if (move === "last") return tree.nodes.at(-1)?.id === node.id ? [] : [{ op: "move", id: node.id }];
+  if (node.side && (move === "first" || move === "last")) {
+    const side = move === "first" ? "top" : "bottom"; // a side widget has no place among the others
+    return node.side !== side && catalog.widgets[node.type]!.sides?.includes(side) ? [{ op: "dock", id: node.id, side }] : [];
+  }
+  const nodes = tree.nodes.filter((n) => !n.side);
+  if (move === "first") return nodes[0]?.id === node.id ? [] : [{ op: "move", id: node.id, after: "start" }];
+  if (move === "last") return nodes.at(-1)?.id === node.id ? [] : [{ op: "move", id: node.id }];
   const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
   return to ? [{ op: "resize", id: node.id, size: to }] : [];
 }
 
+/** "it", "that one", but not "this week". */
+const POINTS = /\b(it|that|those|these|them|this(?! (week|month|year|quarter|morning)))\b/i;
+
+/** The page they call by its name, if there is just one. A name is exact, so this beats a model's guess. */
+function calledPage(request: Request): string | undefined {
+  const said = ` ${request.text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  const found = pagesOf(request).filter((p) => said.includes(` ${p.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `));
+  return found.length === 1 ? found[0]!.id : undefined;
+}
+
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
-export function readings(request: Request, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value> })[]; missing: number; absent: number; offTopic: number } {
+export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true })[]; missing: number; absent: number; offTopic: number } {
   const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { intent, widget, target, screen } = answers;
   const other = chance(intent, "other"), missing = chance(widget, "missing"), likely = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0), best = Math.max(0, ...Object.keys(catalog.widgets).map(likely));
+  const called = calledPage(request) ?? (request.it !== undefined && POINTS.test(request.text) ? request.it : undefined);
+  const sure = (id: string) => (called === undefined ? chance(answers.page, id) : called === id ? Math.max(0.9, chance(answers.page, id)) : 0), noPage = called === undefined ? chance(answers.page, "(none)") : 0;
   // "whats failing" may not sound like a request, but a widget that clearly answers it says that it is one.
-  const lent = other < 0.7 ? other * Math.max(0, best - 0.5) * 2 : 0;
+  // The same goes for "add reviews here", which sounds like adding a page but names none.
+  const fits = Math.max(0, best - 0.5) * 2, lentOther = other < 0.7 ? other * fits : 0, lent = lentOther + (chance(intent, "go") + chance(intent, "pin")) * noPage * fits;
   // The page settings they name, and how sure that is.
-  const page = Object.entries(catalog.settings ?? {}).flatMap(([name, { values }]) => values.map((value) => ({ name, value, v: chance(answers[`page:${name}`], String(value)) }))).filter(({ v }) => v >= 0.02);
+  const page = Object.entries(catalog.settings ?? {}).flatMap(([name, { values }]) => values.map((value) => ({ name, value, v: chance(answers[`setting:${name}`], String(value)) }))).filter(({ v }) => v >= 0.02);
   const setting = ({ name, value }: (typeof page)[number]): Op[] => (tree.settings?.[name] === value ? [] : [{ op: "setting", name, value }]);
   /** Settings named along with something else, as in "sales for the last 90 days". */
   const clear = page.filter(({ v }) => v >= 0.6), also = clear.flatMap(setting);
@@ -278,7 +316,8 @@ export function readings(request: Request, answers: Record<string, Answer>): { o
     const sole = chance(target, node.id) >= 0.5 && likely(node.type) >= 0.5 && tree.nodes.filter((n) => n.type === node.type).length === 1 ? values(node.type, def, answers)?.props : undefined;
     const filter = Object.entries(sole ?? {}).filter(([k, v]) => v !== "all" && node.props[k] !== v);
     for (const move of Object.keys(MOVES) as Move[]) {
-      const p = chance(intent, move) * on, sets = move === "remove" ? [] : filter;
+      // "I don't need the orders tab" is about the pill, not the whole sidebar.
+      const p = chance(intent, move) * on * (move === "remove" && node.side && called !== undefined ? 0.1 : 1), sets = move === "remove" ? [] : filter;
       if (p < 0.02) continue;
       const ops: Op[] = [...sets.map(([prop, value]) => ({ op: "set" as const, id: node.id, prop, value })), ...moveOps(move, node, request), ...(move === "remove" ? [] : also)];
       options.push({ label: `${MOVES[move][1]} ${name(node.type, { ...node.props, ...Object.fromEntries(sets) }, def)}`, ops, p, type: node.type, target: node.id });
@@ -294,40 +333,59 @@ export function readings(request: Request, answers: Record<string, Answer>): { o
     const loose = k === "compact" ? chance(intent, "smaller") * (away + (that.length ? 0 : chance(target, "(that)"))) : 0;
     const p = (chance(intent, "screen") + loose) * chance(screen, k);
     if (p < 0.02) continue;
-    const ops: Op[] = k === "undo" ? [] : k === "clear" ? tree.nodes.map((n) => ({ op: "remove", id: n.id })) : [{ op: "density", value: k === "compact" ? "compact" : "comfortable" }];
+    const ops: Op[] = k === "undo" ? [] : k === "clear" ? tree.nodes.filter((n) => !n.side).map((n) => ({ op: "remove", id: n.id })) : [{ op: "density", value: k === "compact" ? "compact" : "comfortable" }];
     options.push({ label, ops, p, ...(k === "undo" && { undo: true as const }) });
   }
+  for (const { id, name: title, pinned, movable } of pagesOf(request)) {
+    const go = chance(intent, "go") * sure(id), pin = chance(intent, "pin") * sure(id);
+    const tab = called === id ? chance(intent, "remove") * tree.nodes.filter((n) => n.side).reduce((s, n) => s + chance(target, n.id), 0) : 0, unpin = (chance(intent, "unpin") + tab) * sure(id);
+    // Already there? Then there is nothing to do, and the outcome is "same".
+    if (go >= 0.02) options.push({ label: `Open ${title}`, ops: [], p: go, ...(id !== catalog.page && { go: id }) });
+    if (pin >= 0.02) options.push({ label: `Add ${title} to the sidebar`, ops: pinned ? [] : [{ op: "pin", page: id }], p: pin, ...(!pinned && !movable && { stays: true as const }) });
+    if (unpin >= 0.02) options.push({ label: `Take ${title} out of the sidebar`, ops: pinned ? [{ op: "unpin", page: id }] : [], p: unpin, ...(pinned && !movable && { stays: true as const }) });
+  }
+  const sided = dockable(catalog);
+  for (const [type, def] of sided)
+    for (const side of def.sides!) {
+      const p = chance(intent, "dock") * chance(answers.side, side) * (sided.length === 1 ? 1 : Math.max(likely(type), ...tree.nodes.filter((n) => n.type === type).map((n) => chance(target, n.id))));
+      if (p < 0.02) continue;
+      const there = tree.nodes.find((n) => n.type === type), [add] = there ? [] : show(type, {}, request, target);
+      options.push({ label: `Move ${titled(type, def)} to the ${side}`, ops: there ? (there.side === side ? [] : [{ op: "dock", id: there.id, side }]) : add?.op === "insert" ? [{ ...add, side }] : [], p, type });
+    }
   const named = Math.max(0, ...page.map(({ v }) => v)), moved = (["first", "last", "bigger", "smaller"] as const).reduce((s, m) => s + chance(intent, m), 0);
   return {
     options: options.sort((a, b) => b.p - a.p),
-    missing: (chance(intent, "show") + lent) * missing * (1 - named) + moved * away * missing + unlisted,
+    missing: (chance(intent, "show") + lent) * missing * (1 - named) + moved * away * missing + unlisted + (["go", "pin", "unpin"] as const).reduce((s, m) => s + chance(intent, m), 0) * noPage * (1 - fits),
     absent: chance(intent, "remove") * away,
-    offTopic: other - lent,
+    offTopic: other - lentOther,
   };
 }
 
-/** "it", "that one", but not "this week". */
-const POINTS = /\b(it|that|those|these|them|this(?! (week|month|year|quarter|morning)))\b/i;
-
 /** What the questions are about. */
 export function describeState({ text, tree, catalog, about, last = [] }: Request, whole?: string) {
-  // Only when they point at something. Otherwise it draws the model to this widget even if they name another.
+  // Only when they point at something. Otherwise it draws the model to this widget or page even if they name another.
   const touched = !POINTS.test(text) ? [] : tree.nodes.filter((n) => last.includes(n.id)).map((n) => describe(n, catalog));
-  return { ...(about && { app: about }), ...(touched.length && { "last changed": touched }), ...(whole && { "part of": whole }), request: text };
+  const page = catalog.page === undefined || !POINTS.test(text) ? undefined : pagesOf({ text, tree, catalog }).find((p) => p.id === catalog.page)?.name;
+  return { ...(about && { app: about }), ...(page && { "this page": page }), ...(touched.length && { "last changed": touched }), ...(whole && { "part of": whole }), request: text };
 }
 
 /** "show top products and low stock": the parts of a longer request. */
 const split = (text: string) => text.split(/\s*(?:[,;]|\band then\b|\bthen\b|\band\b|\bplus\b)\s*/i).filter((t) => /[a-z0-9]/i.test(t));
 
-function judge(request: Request, answers: Record<string, Answer>, limits: Limits): Outcome {
-  const { options, missing, absent, offTopic } = readings(request, answers), [top] = options, not = Math.max(missing, absent, offTopic);
-  if (!top || top.p < limits.ask || not > top.p) return { kind: "cant", reason: not === absent && absent > 0 ? "absent" : not === offTopic && offTopic > 0 ? "off-topic" : "missing" };
-  const plain = ({ label, ops, undo, p }: Suggestion): Suggestion => ({ label, ops, p, ...(undo && { undo }) });
-  const guesses = options.filter((o) => (o.ops.length || o.undo) && o.p >= limits.ask).slice(0, 3).map(plain);
+const VERB = /^(also |then |please )*(show|hide|add|remove|drop|delete|put|move|make|open|go|give|get|take|bring|change|switch|set|use|turn|swap|replace|lose|ditch|shrink|enlarge|undo|clear)\b/i;
+
+function judge(request: Parameters<typeof readings>[0], answers: Record<string, Answer>, limits: Limits): Outcome {
+  const { options, missing, absent, offTopic } = readings(request, answers), [top] = options, not = Math.max(missing, absent, offTopic), { catalog, tree } = request;
+  const locked = catalog.page !== undefined && catalog.pages?.[catalog.page]?.malleable === false;
+  if (!top || top.p < limits.ask || not > top.p) return { kind: "cant", reason: locked && not !== offTopic && !tree.nodes.some((n) => !n.side) ? "locked" : not === absent && absent > 0 ? "absent" : not === offTopic && offTopic > 0 ? "off-topic" : "missing" };
+  const refused = (o: (typeof options)[number]) => o.stays || (locked && o.ops.some((op) => changesPage(catalog, tree, op)));
+  if (refused(top)) return { kind: "cant", reason: "locked" };
+  const plain = ({ label, ops, undo, go, p }: Suggestion): Suggestion => ({ label, ops, p, ...(undo && { undo }), ...(go !== undefined && { go }) });
+  const guesses = options.filter((o) => (o.ops.length || o.undo || o.go !== undefined) && !refused(o) && o.p >= limits.ask).slice(0, 3).map(plain);
   // "remove the number", with two of them: whichever is likelier is still a coin toss.
   const tie = options.some((o) => o.target && top.target && o.target !== top.target && o.p >= top.p * TIE);
   if ((top.p < limits.act || (tie && guesses.length > 1)) && guesses.length) return { kind: "ask", options: guesses };
-  return top.ops.length || top.undo ? { kind: "do", ...plain(top) } : { kind: "same", label: top.label };
+  return top.ops.length || top.undo || top.go !== undefined ? { kind: "do", ...plain(top) } : { kind: "same", label: top.label };
 }
 
 /** "hide the sales charts": asks about every widget on the screen, yes or no, and finds all that fit. */
@@ -346,26 +404,33 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
   const answers = await decide(describeState(request), questions(request)), several = answers.several?.type === "noul" ? answers.several.noul : 0;
   const whole = judge(request, answers, limits), parts = split(request.text);
 
-  // Settings hardly count as "things", so "dark, and hide the visits" isn't always heard as two. Trying costs little.
-  const list = several >= 0.5 || (request.catalog.settings && chance(answers.intent, "screen") >= 0.3);
+  // The model doesn't always hear two requests in "show reviews and hide the map". A second verb gives it away, and
+  // settings hardly count as "things", as in "dark, and hide the visits". Trying costs little.
+  const verbs = parts.slice(1).some((part) => VERB.test(part)), list = several >= 0.5 || verbs || (request.catalog.settings && chance(answers.intent, "screen") >= 0.3);
   if (list && parts.length > 1 && parts.length <= 4) {
-    const heard = await Promise.all(parts.map((text) => decide(describeState({ ...request, text }, request.text), questions({ ...request, text }))));
+    // "hide the map" stands on its own, and the other half would only confuse it. "low stock" needs the whole.
+    const heard = await Promise.all(parts.map((text) => decide(describeState({ ...request, text }, VERB.test(text) ? undefined : request.text), questions({ ...request, text }))));
     const done: Suggestion[] = [], unsure: string[] = [];
+    let go: string | undefined, it: string | undefined;
     let { tree, last } = request;
     heard.forEach((a, i) => {
-      const one = judge({ ...request, text: parts[i]!, tree, last }, a, limits);
-      if (one.kind === "do" && !one.undo) {
+      const one = judge({ ...request, text: parts[i]!, tree, last, ...(it !== undefined && { it }) }, a, limits);
+      // Once they open another page, the rest is about a screen that isn't here.
+      if (one.kind === "do" && !one.undo && !(go !== undefined && one.ops.some((op) => changesPage(request.catalog, tree, op)))) {
         done.push(one);
+        go = one.go ?? go;
+        it = one.go ?? one.ops.flatMap((op) => (op.op === "pin" ? [op.page] : []))[0] ?? it;
         const now = one.ops.flatMap((op) => ("id" in op && op.op !== "remove" ? [op.id] : []));
         if (now.length) last = now; // "show reviews and make them bigger"
-        tree = propose(request.catalog, [], one.ops, tree);
+        if (one.ops.length) tree = propose(request.catalog, [], one.ops, tree);
       } else if (one.kind !== "same") unsure.push(parts[i]!);
     });
     // If the parts make no sense on their own, the "and" probably wasn't a list.
-    if (done.length && (done.length > 1 || whole.kind !== "do"))
-      return { kind: "do", label: done.map((d) => d.label).join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(unsure.length && { unsure }) };
+    if (done.length && (done.length > 1 || whole.kind !== "do" || (verbs && unsure.length)))
+      return { kind: "do", label: done.map((d) => d.label).join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) };
   }
 
+  if (whole.kind === "cant" && whole.reason === "locked") return whole;
   const move = (Object.keys(MOVES) as Move[]).find((m) => chance(answers.intent, m) >= 0.5);
   if (move && request.tree.nodes.length > 1 && (several >= 0.5 || whole.kind === "ask")) {
     const all = await each(request, move, chance(answers.intent, move), decide);

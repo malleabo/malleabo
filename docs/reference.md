@@ -4,8 +4,8 @@
 
 | Import from | What |
 | --- | --- |
-| `@malleabo/react` | `catalogFrom`, `malleable`, `useMalleabo`, `Surface`, `AskBar`, `says` |
-| `@malleabo/core` | `defineCatalog`, `defineAccess`, `restrict`, `resolve`, `propose`, `checkRelease`, `browserStore`, `memoryStore` |
+| `@malleabo/react` | `catalogFrom`, `malleable`, `useMalleabo`, `Surface`, `AskBar`, `Sidebar`, `useNav`, `says` |
+| `@malleabo/core` | `defineCatalog`, `defineAccess`, `restrict`, `openPage`, `listPages`, `resolve`, `propose`, `checkRelease`, `browserStore`, `memoryStore` |
 | `@malleabo/core/http` | Browser: `httpStore`, `httpAccess`. Server: `createHandler` |
 | `@malleabo/core/node` | `toNode`, `nodeRequest` |
 | `@malleabo/ai` | Browser: `httpAsk`. Server: `createAskHandler`, `clef`, `clefApi`, `jev`, `gemini`, `matchWords`. Both: `interpret` |
@@ -19,7 +19,9 @@
 | --- | --- |
 | `version` | Raise it when you rename or remove something |
 | `base` | The starting screen: `{ id, type, size?, props? }` in order |
-| `settings` | Choices for the whole page: `{ theme: { about, values } }`. The first value is the default. |
+| `pages` | Pages you prepared, instead of `base`. See [Pages and a sidebar](pages.md). |
+| `frame` | Side widgets that are there from the start, such as a sidebar |
+| `settings` | Choices for the whole app: `{ theme: { about, values } }`. The first value is the default. |
 | `migrations` | Renames, so old edits still fit. See [Check a release](#check-a-release). |
 | `maxWidgets` | Most widgets on one screen. Defaults to 40. |
 
@@ -30,6 +32,7 @@
 | `about` | What it shows. The AI goes by this. |
 | `name` | What people call it. Users see it in replies. Made from the key if left out. |
 | `sizes` | Any of `"s"`, `"m"`, `"l"`. A new widget gets the first. |
+| `sides` | Makes it a side widget, which stays beside every page: any of `"left"`, `"right"`, `"top"`, `"bottom"` |
 | `props` | What users may change: a list of values, `{ min, max }` for whole numbers, or `{ maxLength }` for text |
 | `defaults` | Values for widgets that don't say, in `base` too. Otherwise the first of each list, or the lowest number. `{ room: undefined }` leaves an optional prop out. |
 | `meanings` | What values mean: `{ metric: { aov: "Average order value" } }` |
@@ -48,6 +51,7 @@ To write a catalog without React, use `defineCatalog({ version, widgets, base })
 | `app`, `user` | Names for this app and this user, as text. Browser stores use them as a key. Your server ignores them and uses the session. |
 | `ask` | `httpAsk(url)`. Leave it out if users don't type requests. |
 | `access` | `httpAccess(url)`, or the manifest itself. Leave it out if everyone may have everything. |
+| `page`, `onPage(page)` | For your router. See [Pages](pages.md#with-your-router). |
 | `enabled` | `false` shows the base screen and saves nothing |
 | `pause` | Milliseconds of quiet before a preview. Defaults to 250. |
 
@@ -63,7 +67,8 @@ It returns:
 | `previewing` | The outcome on show, or `null` |
 | `choose(option, text)` | Does one of the suggestions |
 | `commit(ops, why)` | Makes a change from your own buttons or drag and drop. Rejects if it isn't allowed. |
-| `undo()` | Removes the newest change |
+| `undo()` | Removes the newest change, and opens the page it was on |
+| `nav` | The pages and their pills. See [Pages](pages.md). |
 | `deltas`, `setOff(id, off)` | The user's changes, and a way to switch one off |
 | `conflicts` | Changes that no longer fit. Show these to the user. |
 | `catalog` | The catalog as this user may use it |
@@ -76,6 +81,8 @@ It returns:
 | `app` | Values for `fixed` props |
 | `className` | For the grid element |
 | `gap` | Pixels between widgets. Defaults to 16, and halves on a compact screen. |
+| `nav` | `ui.nav`, for a sidebar widget |
+| `children` | Your own content, in place of the grid |
 | `narrow` | Below this width, small widgets take half a row and the rest a full one. Defaults to 640. |
 
 Sizes `s`, `m` and `l` take 3, 6 and 12 of 12 columns. Every widget sits in a `<section>` with `data-widget` and `data-size`. The grid has `data-density`, and a `data-` attribute for each page setting, such as `data-theme`. If one widget crashes, the rest keep working.
@@ -126,7 +133,7 @@ function MyAskBox({ ui }: { ui: MalleaboUI }) {
 
 ## Ops
 
-A delta is `{ id, base, why, ops }`. `base` is the catalog version it was made for, and `why` is what the user asked.
+A delta is `{ id, base, why, ops }`, and `page` if the app has pages. `base` is the catalog version it was made for, and `why` is what the user asked.
 
 | Op | What it does |
 | --- | --- |
@@ -135,7 +142,9 @@ A delta is `{ id, base, why, ops }`. `base` is the catalog version it was made f
 | `{ op: "resize", id, size }` | Changes its size |
 | `{ op: "move", id, after? }` | Moves it |
 | `{ op: "remove", id }` | Takes it off the screen |
-| `{ op: "setting", name, value }` | Changes a page setting |
+| `{ op: "setting", name, value }` | Changes a setting for the whole app |
+| `{ op: "dock", id, side }` | Moves a side widget to another side |
+| `{ op: "pin", page, after? }`, `{ op: "unpin", page }` | Adds or removes the pill of a page |
 | `{ op: "density", value }` | `"comfortable"` or `"compact"` |
 
 `after` is the id of a widget, or `"start"` for the top. Without it, the widget goes to the end. New ids are yours to pick: short, lowercase, with dashes. `commit` applies all of its ops or none.

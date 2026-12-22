@@ -33,6 +33,7 @@ The model can't ask for a widget or value that doesn't exist, because it can onl
 | --- | --- |
 | `missing` | Your app, or this user's part of it, doesn't have that |
 | `absent` | They want something gone that isn't on their screen |
+| `locked` | They may not change that, such as a [locked page](pages.md) |
 | `off-topic` | Not something a screen can do, such as sending an email |
 
 ## Choose a model
@@ -133,6 +134,7 @@ Content-Type: application/json
 | `deltas` | Their saved edits, as `GET /api/malleabo` returns them |
 | `last` | Ids of the widgets the last change touched, so "make that bigger" works. May be empty. |
 | `version` | Your catalog's `version` |
+| `page` | The page they are on. Only if your app has [pages](pages.md). |
 
 The answer is an [outcome](#outcomes), such as `{ "kind": "do", "label": "Remove refunds", "ops": [...], "p": 0.8 }`. The route saves nothing. Errors are `{ "error": "..." }`: 400 for a bad request, 401 when signed out, 422 if `version` is out of date, 429 when `allow` says no, and 502 if the model fails.
 

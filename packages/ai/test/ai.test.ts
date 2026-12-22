@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { defineAccess, defineCatalog, propose, restrict, type Catalog, type Tree } from "@malleabo/core";
+import { defineAccess, defineCatalog, openPage, propose, resolve, restrict, type Catalog, type Tree } from "@malleabo/core";
 import { clef, createAskHandler, describeState, httpAsk, interpret, matchWords, questions, readAnswers, type Answer, type Decider, type Question } from "../src/index.js";
 
 const catalog = defineCatalog({
@@ -102,12 +102,12 @@ it("asks which one when two widgets fit about as well", async () => {
 it("sets things for the whole page, alone or along with a widget", async () => {
   const themed = defineCatalog({ ...catalog, settings: { theme: { about: "color theme", values: ["light", "dark"] }, period: { about: "period", values: ["7 days", "90 days"] } } });
   const at = { catalog: themed, tree: { ...tree, settings: { theme: "light", period: "7 days" } } };
-  expect(await run("x", { intent: "screen", screen: "other", "page:theme": "dark" }, at)).toMatchObject({ kind: "do", label: "Set theme to dark", ops: [{ op: "setting", name: "theme", value: "dark" }] });
-  expect(await run("x", { intent: "screen", screen: "other", "page:theme": "dark", "page:period": "90 days" }, at)).toMatchObject({ kind: "do", ops: [{ name: "theme" }, { name: "period" }] });
-  expect(await run("dark and drop orders", { intent: { screen: 0.6, remove: 0.2 }, "page:theme": "dark" }, { ...at, script: { dark: { intent: "screen", "page:theme": "dark" }, "drop orders": { intent: "remove", target: "orders" } } })).toMatchObject({ kind: "do", ops: [{ name: "theme" }, { op: "remove", id: "orders" }] });
-  expect((await run("x", { intent: "screen", screen: "other", "page:theme": "light" }, at)).kind).toBe("same");
-  expect(await run("last 90 days", { intent: "show", "page:period": "90 days" }, at)).toMatchObject({ ops: [{ op: "setting", name: "period", value: "90 days" }] });
-  expect(await run("visits, 90 days", { intent: "show", widget: "Kpi: visits", "page:period": "90 days" }, at)).toMatchObject({ ops: [{ op: "insert", type: "Kpi" }, { op: "setting", name: "period", value: "90 days" }] });
+  expect(await run("x", { intent: "screen", screen: "other", "setting:theme": "dark" }, at)).toMatchObject({ kind: "do", label: "Set theme to dark", ops: [{ op: "setting", name: "theme", value: "dark" }] });
+  expect(await run("x", { intent: "screen", screen: "other", "setting:theme": "dark", "setting:period": "90 days" }, at)).toMatchObject({ kind: "do", ops: [{ name: "theme" }, { name: "period" }] });
+  expect(await run("dark and drop orders", { intent: { screen: 0.6, remove: 0.2 }, "setting:theme": "dark" }, { ...at, script: { dark: { intent: "screen", "setting:theme": "dark" }, "drop orders": { intent: "remove", target: "orders" } } })).toMatchObject({ kind: "do", ops: [{ name: "theme" }, { op: "remove", id: "orders" }] });
+  expect((await run("x", { intent: "screen", screen: "other", "setting:theme": "light" }, at)).kind).toBe("same");
+  expect(await run("last 90 days", { intent: "show", "setting:period": "90 days" }, at)).toMatchObject({ ops: [{ op: "setting", name: "period", value: "90 days" }] });
+  expect(await run("visits, 90 days", { intent: "show", widget: "Kpi: visits", "setting:period": "90 days" }, at)).toMatchObject({ ops: [{ op: "insert", type: "Kpi" }, { op: "setting", name: "period", value: "90 days" }] });
   expect(questions({ text: "x", catalog, tree }).screen).not.toMatchObject({ criteria: { other: expect.anything() } });
 });
 
@@ -162,6 +162,13 @@ it("does every part of a longer request, and says which part wasn't clear", asyn
   const text = "show low stock, drop the orders and juggle";
   const out = await run(text, { several: 0.9 }, { script: { "show low stock": { intent: "show", widget: "LowStock" }, "drop the orders": { intent: "remove", target: "orders" }, juggle: { intent: "other" } } });
   expect(out).toMatchObject({ kind: "do", label: "Show low stock. Remove orders", unsure: ["juggle"], ops: [{ op: "insert", id: "low-stock" }, { op: "remove", id: "orders" }] });
+});
+
+it("hears a second request by its verb, even if the model doesn't", async () => {
+  const script: Script = { "show stock": { intent: "show", widget: "LowStock" }, "hide orders": { intent: "remove", target: "orders" } };
+  expect(await run("show stock and hide orders", { intent: "remove", target: "orders", several: 0.3 }, { script })).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock" }, { op: "remove", id: "orders" }] });
+  // Heard, but not clear: better to say so than to leave it out.
+  expect(await run("show stock and hide orders", { intent: "remove", target: "orders" }, { script: { ...script, "show stock": { intent: { show: 0.2 }, widget: "LowStock" } } })).toMatchObject({ kind: "do", ops: [{ op: "remove", id: "orders" }], unsure: ["show stock"] });
 });
 
 it("two parts that make the same change don't clash", async () => {
@@ -243,4 +250,95 @@ it("the route holds to the user's access, and turns away what it should", async 
   expect(await status(input)).toBe(401);
   expect(asked.length).toBe(before); // nothing was spent on them
   broken.mockRestore();
+});
+
+const kpi = { id: "rev", type: "Kpi", size: "s" as const, props: { metric: "revenue", days: 30 } };
+const { base: _, ...bare } = catalog;
+const paged = defineCatalog({
+  ...bare,
+  widgets: { ...catalog.widgets, Menu: { name: "Sidebar", about: "The list of pages", sizes: ["s"], sides: ["left", "right", "top"], props: {}, defaults: {} } },
+  settings: { theme: { about: "color theme", values: ["light", "dark"] } },
+  frame: [{ id: "menu", type: "Menu", size: "s", side: "left", props: {} }],
+  pages: {
+    home: { base: catalog.base },
+    stock: { about: "What is running out" },
+    extra: { pill: "optional" },
+    close: { name: "Month end", malleable: false, base: { density: "comfortable", nodes: [kpi] } },
+    settings: { malleable: false, pill: "always" },
+  },
+});
+const page = (id: string, text: string, picks: Script[string], script: Script = {}) => { const c = openPage(paged, id); return run(text, picks, { catalog: c, tree: resolve(c, []).tree, script }); };
+
+it("opens pages, and adds and removes their pills", async () => {
+  expect(await page("home", "stock page", { intent: "go", page: "stock" })).toEqual({ kind: "do", label: "Open Stock", ops: [], go: "stock", p: expect.any(Number) });
+  expect(await page("home", "go home", { intent: "go", page: "home" })).toEqual({ kind: "same", label: "Open Home" });
+  expect(await page("home", "payroll page", { intent: "go", page: "(none)" })).toEqual({ kind: "cant", reason: "missing" });
+  expect(await page("home", "add extra to the menu", { intent: "pin", page: "extra" })).toMatchObject({ kind: "do", ops: [{ op: "pin", page: "extra" }] });
+  expect((await page("home", "add stock to the menu", { intent: "pin", page: "stock" })).kind).toBe("same");
+  expect(await page("home", "drop stock from the menu", { intent: "unpin", page: "stock" })).toMatchObject({ ops: [{ op: "unpin", page: "stock" }] });
+  expect(await page("home", "drop settings from the menu", { intent: "unpin", page: "settings" })).toEqual({ kind: "cant", reason: "locked" });
+  expect(await page("home", "stock?", { intent: { go: 0.3, show: 0.2 }, page: "stock" })).toMatchObject({ kind: "ask", options: [{ go: "stock" }] });
+});
+
+it("a locked page says so, but its colors and the sidebar can change", async () => {
+  expect(await page("close", "drop revenue", { intent: "remove", target: "rev" })).toEqual({ kind: "cant", reason: "locked" });
+  expect(await page("close", "add stock", { intent: "show", widget: "LowStock" })).toEqual({ kind: "cant", reason: "locked" });
+  expect(await page("settings", "drop the chart", { intent: "remove" })).toEqual({ kind: "cant", reason: "locked" });
+  expect(await page("close", "dark", { intent: "screen", "setting:theme": "dark" })).toMatchObject({ ops: [{ op: "setting", name: "theme", value: "dark" }] });
+  expect(await page("close", "hide the sidebar", { intent: "remove", target: "menu" })).toMatchObject({ ops: [{ op: "remove", id: "menu" }] });
+  expect(await page("close", "write a poem", { intent: "other" })).toEqual({ kind: "cant", reason: "off-topic" });
+});
+
+it("moves the sidebar to another side, and wiping the page leaves it", async () => {
+  expect(await page("home", "menu on the right", { intent: "dock", side: "right" })).toMatchObject({ label: "Move Sidebar to the right", ops: [{ op: "dock", id: "menu", side: "right" }] });
+  expect((await page("home", "menu on the left", { intent: "dock", side: "left" })).kind).toBe("same");
+  expect(await page("home", "menu to the top", { intent: "first", target: "menu" })).toMatchObject({ ops: [{ op: "dock", id: "menu", side: "top" }] });
+  expect(await page("home", "orders to the top", { intent: "first", target: "rev" })).toMatchObject({ kind: "same" }); // the sidebar isn't above it
+  expect(await page("home", "clear it", { intent: "screen", screen: "clear" })).toMatchObject({ ops: [{ id: "rev" }, { id: "revs" }, { id: "orders" }] });
+  const c = openPage(paged, "home"), gone = propose(c, [], [{ op: "remove", id: "menu" }]);
+  expect(await run("menu on the right", { intent: "dock", side: "right" }, { catalog: c, tree: gone })).toMatchObject({ ops: [{ op: "insert", type: "Menu", side: "right" }] });
+});
+
+it("does the rest of a request before it opens the page, and leaves out what belongs there", async () => {
+  const parts: Script = { "dark": { intent: "screen", "setting:theme": "dark" }, "open stock": { intent: "go", page: "stock" }, "show visits": { intent: "show", widget: "Kpi: visits" } };
+  expect(await page("home", "dark and open stock", { intent: "go", several: 0.9 }, parts)).toMatchObject({ kind: "do", go: "stock", ops: [{ op: "setting" }] });
+  expect(await page("home", "open stock and show visits", { intent: "go", several: 0.9 }, parts)).toMatchObject({ kind: "do", go: "stock", ops: [], unsure: ["show visits"] });
+});
+
+it("knows a page by its name, whatever the model thinks", async () => {
+  expect(await page("home", "take stock out of the menu", { intent: "unpin", page: { "(none)": 0.6, stock: 0.3 } })).toMatchObject({ kind: "do", ops: [{ op: "unpin", page: "stock" }] });
+  expect(await page("home", "i dont need the stock tab", { intent: { remove: 0.55, unpin: 0.4 }, target: "menu" })).toMatchObject({ kind: "do", ops: [{ op: "unpin", page: "stock" }] });
+  expect(await page("home", "i dont need the menu", { intent: "remove", target: "menu" })).toMatchObject({ ops: [{ op: "remove", id: "menu" }] });
+  expect(await page("home", "MONTH-END please", { intent: "go", page: "(none)" })).toMatchObject({ go: "close" });
+});
+
+it("\"it\" can be the page from the first half", async () => {
+  const parts: Script = { "add extra to my sidebar": { intent: "pin", page: "extra" }, "open it": { intent: "go", page: "home" } };
+  expect(await page("home", "add extra to my sidebar and open it", { intent: "pin", page: "extra" }, parts)).toMatchObject({ kind: "do", ops: [{ op: "pin", page: "extra" }], go: "extra" });
+});
+
+it("something to add that is no page, but is a widget, goes on the page", async () => {
+  expect(await page("home", "add what is running out", { intent: { pin: 0.45, show: 0.3 }, page: "(none)", widget: "LowStock" }, {})).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock" }] });
+});
+
+it("names the page they are on only if they point at it, so it doesn't stand in for the one they name", () => {
+  const at = (text: string) => describeState({ text, catalog: openPage(paged, "stock"), tree });
+  expect(at("take this page out of the menu")).toHaveProperty("this page", "Stock");
+  expect(at("take home out of the menu")).not.toHaveProperty("this page");
+});
+
+it("asks nothing about pages or sides in an app without them", () => {
+  const q = questions({ text: "x", catalog, tree });
+  expect(q).not.toHaveProperty("page");
+  expect(q).not.toHaveProperty("side");
+  expect(q.intent).not.toMatchObject({ criteria: { go: expect.anything() } });
+});
+
+it("the ask route answers for the page the user is on, and only for pages they may have", async () => {
+  const access = defineAccess<null>(paged, () => ({ Kpi: true, Menu: true, "page:home": true, "page:stock": true }));
+  const { decide, asked } = scripted({ go: { intent: "go", page: "stock" } });
+  const ask = httpAsk("http://x/ask", (url, init) => createAskHandler({ catalog: paged, decide, user: () => "ana", access: () => access.manifest(null) })(new Request(url as string, init)));
+  expect(await ask({ text: "go", deltas: [], last: [], version: 3, page: "home" })).toMatchObject({ go: "stock" });
+  expect(JSON.stringify(asked)).not.toMatch(/Month end/);
+  await expect(ask({ text: "go", deltas: [], last: [], version: 3, page: "close" })).rejects.toThrow(/page isn't available/);
 });

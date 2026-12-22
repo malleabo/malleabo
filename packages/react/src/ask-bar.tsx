@@ -7,6 +7,7 @@ export function says(outcome: Outcome): string {
   if (outcome.kind === "do") return `${outcome.label}.${outcome.unsure ? ` This part wasn't clear: ${outcome.unsure.join(", ")}.` : ""}`;
   if (outcome.kind === "same") return "It's already like that.";
   if (outcome.kind === "ask") return "Did you mean one of these?";
+  if (outcome.reason === "locked") return "That can't be changed here.";
   if (outcome.reason === "missing") return "That isn't available here.";
   return outcome.reason === "absent" ? "That isn't on your screen." : "That isn't something this screen can do.";
 }

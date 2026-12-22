@@ -214,6 +214,10 @@ app.get("/api/salaries", guard("Salaries"), (_req, res) => void res.json([{ name
 app.get("/api/stat", guard("Stat", (req) => ({ metric: req.query.metric })), (req, res) => void res.json({ value: STATS[String(req.query.metric)] }));
 ```
 
+## More than one page?
+
+Prepare pages, lock some, and give users a sidebar if you like: [Pages and a sidebar](pages.md).
+
 ## 6. Before you go live
 
 - [ ] Every data endpoint calls `access.allows`, or has its own check.

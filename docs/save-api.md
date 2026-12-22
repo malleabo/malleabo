@@ -13,6 +13,7 @@ Each user has an ordered list of deltas. A delta is one saved change:
   "id": "0b8f6c1e-6f0e-4d0c-9a53-0d7a4f1f2b11",
   "base": 1,
   "why": "Show low stock",
+  "page": "orders",
   "ops": [{ "op": "insert", "id": "low-stock", "type": "LowStock" }],
   "off": false
 }
@@ -23,6 +24,7 @@ Each user has an ordered list of deltas. A delta is one saved change:
 | `id` | text, up to 64 characters | Made by the browser. Unique within one user's list. |
 | `base` | whole number | The catalog version it was written for |
 | `why` | text | A short label for the user's history. Keep the first 90 characters. |
+| `page` | text, optional | The page it was made on. Only sent if the app has pages. Return it as you got it. |
 | `ops` | list, up to 100 | Store it as it is. Your backend never needs to look inside. |
 | `off` | true or false | Switched off by the user. Missing means false. |
 
@@ -91,6 +93,7 @@ create table malleabo_deltas (
   id text not null,
   base integer not null,
   why text not null,
+  page text,
   ops jsonb not null,
   off boolean not null default false,
   created_at timestamptz not null default now(),
@@ -102,12 +105,12 @@ create table malleabo_deltas (
 This Postgres statement compares `seen` and saves in one step. It returns a row if it saved, and none if you should answer `409`:
 
 ```sql
-insert into malleabo_deltas (app, user_id, seq, id, base, why, ops)
-select $1::text, $2::text, coalesce(max(seq) + 1, 0), $4::text, $5::integer, $6::text, $7::jsonb
+insert into malleabo_deltas (app, user_id, seq, id, base, why, ops, page)
+select $1::text, $2::text, coalesce(max(seq) + 1, 0), $4::text, $5::integer, $6::text, $7::jsonb, $8::text
 from malleabo_deltas where app = $1 and user_id = $2
 having (array_agg(id order by seq desc))[1] is not distinct from $3::text
 on conflict do nothing returning seq;
--- $1 app, $2 user, $3 seen, $4 id, $5 base, $6 why, $7 ops
+-- $1 app, $2 user, $3 seen, $4 id, $5 base, $6 why, $7 ops, $8 page or null
 ```
 
 ## Sign-in without cookies
