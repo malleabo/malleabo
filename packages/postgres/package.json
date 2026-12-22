@@ -1,0 +1,19 @@
+{
+  "name": "@malleabo/postgres",
+  "version": "0.0.1",
+  "description": "Postgres delta storage for Malleabo",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@malleabo/core": "0.0.1"
+  }
+}

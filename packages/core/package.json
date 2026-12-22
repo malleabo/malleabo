@@ -1,0 +1,20 @@
+{
+  "name": "@malleabo/core",
+  "version": "0.0.1",
+  "description": "Catalog, delta format and resolver for malleable apps",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    }
+  }
+}

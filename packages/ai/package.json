@@ -1,0 +1,19 @@
+{
+  "name": "@malleabo/ai",
+  "version": "0.0.1",
+  "description": "Model tools and routing for Malleabo",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@malleabo/core": "0.0.1"
+  }
+}
