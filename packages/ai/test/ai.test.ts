@@ -342,6 +342,27 @@ it("adds or removes several pills at once", async () => {
   expect(await ask("add orders to my sidebar and remove stock from it", { intent: "pin", page: "orders" }, ["stock"], parts)).toMatchObject({ ops: [{ op: "pin", page: "orders" }, { op: "unpin", page: "stock" }] });
 });
 
+it("knows a pill by any name, without asking the model", async () => {
+  const c = openPage(paged, "home"), low = { ...paged.widgets, LowStock: { ...paged.widgets.LowStock, name: "Low stock" } }, named = openPage(defineCatalog({ ...paged, widgets: low }), "home");
+  const ask = async (text: string, on = named) => { const { decide, asked } = scripted({}), out = await interpret({ text, catalog: on, tree: resolve(on, []).tree }, decide); expect([text, asked.length]).toEqual([text, 0]); return out; };
+  for (const text of ["hide the stock pill", "remove the stock tab", "get rid of the stock button please", "I don't want the Stock link", "delete stock chip", "take away the shortcut to stock", "hide the stock menu item"]) expect(await ask(text)).toMatchObject({ kind: "do", ops: [{ op: "unpin", page: "stock" }] });
+  expect(await ask("hide the home and stock pills")).toMatchObject({ label: "Take Home and Stock out of the sidebar", ops: [{ page: "home" }, { page: "stock" }] });
+  expect(await ask("remove all the pills")).toMatchObject({ ops: [{ page: "home" }, { page: "stock" }, { page: "close" }] }); // Settings stays
+  for (const text of ["add an extra pill", "show the extra tab", "enable the extra button", "give me a button for extra"]) expect(await ask(text)).toMatchObject({ kind: "do", ops: [{ op: "pin", page: "extra" }] });
+  expect(await ask("click the stock pill")).toMatchObject({ go: "stock" });
+  expect(await ask("show the stock pill")).toMatchObject({ kind: "same" });
+  expect(await ask("hide the settings pill")).toEqual({ kind: "cant", reason: "locked" });
+
+  // Anything more than that is for the model.
+  for (const text of ["hide low stock", "hide the stock pill and the revenue chart", "put the stock pill first", "don't hide the stock pill", "why is there a stock pill", "make the stock pill red"]) {
+    const { decide, asked } = scripted({});
+    await interpret({ text, catalog: named, tree: resolve(named, []).tree }, decide);
+    expect([text, asked.length > 0]).toEqual([text, true]);
+  }
+  const dark: Script = { "make it dark": { intent: "screen", "setting:theme": "dark" } };
+  expect(await run("hide the stock pill and make it dark", {}, { catalog: c, tree: resolve(c, []).tree, script: dark })).toMatchObject({ kind: "do", ops: [{ op: "unpin", page: "stock" }, { op: "setting" }] });
+});
+
 it("puts one widget by another", async () => {
   const grid = defineCatalog({ version: 1, widgets: { Kpi: catalog.widgets.Kpi, Trend: catalog.widgets.Trend, Orders: catalog.widgets.Orders, LowStock: catalog.widgets.LowStock } });
   const k = (id: string, metric: string) => ({ id, type: "Kpi", size: "s" as const, props: { metric, days: 30 } }), m = (id: string, type: string, props: Record<string, string | number>) => ({ id, type, size: "m" as const, props });

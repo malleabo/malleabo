@@ -53,7 +53,7 @@ If you lock a page later, edits users made to it are kept but not shown, and are
 These work without more setup:
 
 - "open orders", "back to the overview"
-- "add marketing to my sidebar", "add orders and stock", "add all the pages", "I don't need the orders tab"
+- "add marketing to my sidebar", "add orders and stock", "add all the pages", "hide the orders pill" (or tab, button, link, chip: these need no model)
 - "put stock first in my sidebar", "move orders below stock", "swap orders and stock", "sort the menu by name"
 - "put the sidebar on the right", "hide the sidebar"
 
