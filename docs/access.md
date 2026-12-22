@@ -65,24 +65,11 @@ Call `ui.reload()` after someone's role changes. Until then their screen is out 
 - The starting screen without the widgets they may not have.
 - Their saved edits. If they lose access to a widget, it leaves the screen and is reported in `ui.conflicts`. The edit is kept, and the widget returns if access does.
 
-## The AI
+## Asking
 
-Use `ui.catalog`, which holds only what this user may have:
+Pass the same rule to `createAskHandler`. The model is only ever offered what this user may have, so it can't suggest anything else, and the names of hidden widgets are never sent to it. See [asking.md](asking.md).
 
-```ts
-const tools = [patchTool(ui.commit, ui.catalog)];
-const system = systemPrompt(ui.catalog, ui.tree);
-```
-
-A model trained for your app takes the same manifest, with no retraining:
-
-```js
-const model = reader(file).restrict(manifest);
-```
-
-It then refuses requests for anything else. If only part of a request is allowed, it refuses that too, so someone who asks for revenue is never shown orders instead.
-
-**Names can leak.** Your JavaScript and the model file contain every widget's name and description. If a name is itself secret, leave that widget out of the build and the model that role receives.
+**Names can leak.** Your JavaScript contains every widget's name and description. If a name is itself secret, leave that widget out of the build that role receives.
 
 ## The manifest
 

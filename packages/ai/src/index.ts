@@ -1,67 +1,312 @@
-import type { Catalog, Op, Tree } from "@malleabo/core";
+/**
+ * Turns what a user types into changes to their screen, with a decision model such as Clef, Jev or Gemini Decision.
+ *
+ * A catalog only allows so many changes, so every request is a multiple-choice question. Code writes the
+ * questions from the catalog and the current screen, the model picks answers, and code turns the answers
+ * into ops. The model never writes anything, so it can't ask for a widget or a value that doesn't exist.
+ */
+import { propose, type Catalog, type Node, type Op, type PropSpec, type Tree, type Value, type WidgetDef } from "@malleabo/core";
 
-/** A tool in the shape most model APIs accept: name, description, JSON Schema. */
-export interface Tool {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  execute(input: any): Promise<unknown>;
+/* ---------- decision models ---------- */
+
+export type Question =
+  | { type: "choice"; instructions: string; criteria: Record<string, string> }
+  | { type: "noul"; instructions: string };
+export type Answer =
+  | { type: "choice"; choice: string; probabilities: Record<string, number> }
+  | { type: "noul"; noul: number };
+/** Answers every question about `state`, by name. `clef`, `jev` and `gemini` make one. */
+export type Decider = (state: unknown, questions: Record<string, Question>) => Promise<Record<string, Answer>>;
+
+/* ---------- what comes back ---------- */
+
+/** One change in plain words, ready to apply. */
+export interface Suggestion {
+  label: string;
+  /** Empty for "undo", which isn't an op. */
+  ops: Op[];
+  undo?: true;
+  p: number;
+}
+export type Outcome =
+  /** Sure enough to do it. `unsure` holds the parts of a longer request that weren't clear, and weren't done. */
+  | ({ kind: "do"; unsure?: string[] } & Suggestion)
+  /** Not sure. Offer these as buttons. */
+  | { kind: "ask"; options: Suggestion[] }
+  /** The screen is already like that. */
+  | { kind: "same"; label: string }
+  /** `missing`: this app, or this user's part of it, doesn't have that. `off-topic`: not something a screen can do. */
+  | { kind: "cant"; reason: "missing" | "off-topic" };
+
+export interface Request {
+  text: string;
+  /** The user's own catalog and screen: `ui.catalog` and `ui.tree`. */
+  catalog: Catalog;
+  tree: Tree;
+  /** Ids of the widgets the last change touched, so "make that bigger" has something to mean. */
+  last?: readonly string[];
+  /** What the app is, in a few words. */
+  about?: string;
+}
+
+/** How sure to be before acting, and before offering a guess. Measured with Clef; check them for another model. */
+export interface Limits {
+  act: number;
+  ask: number;
+}
+export const LIMITS: Limits = { act: 0.37, ask: 0.15 };
+
+const SCREEN = {
+  compact: ["Tighter: fit more on the screen, smaller gaps", "Make everything more compact"],
+  roomy: ["Roomier: it all feels crowded, bigger gaps", "Give everything more room"],
+  undo: ["Go back: take back the last change", "Undo the last change"],
+  clear: ["Wipe it: remove every widget and start again", "Remove everything"],
+} as const;
+type Screen = keyof typeof SCREEN;
+const MOVES = {
+  remove: ["Take one thing off the screen. They say it can go, is pointless, isn't wanted or isn't needed any more", "Remove"],
+  bigger: ["Make one thing larger. They say it is too small, squashed or hard to read", "Make bigger:"],
+  smaller: ["Make one thing smaller. They say it is too big or takes up too much space", "Make smaller:"],
+  first: ["Move one thing to the top, or above the rest", "Move to the top:"],
+  last: ["Move one thing to the bottom, or below the rest", "Move to the bottom:"],
+} as const;
+type Move = keyof typeof MOVES;
+
+export { clef, clefApi, gemini, jev, readAnswers, type Clef } from "./models.js";
+
+const titled = (type: string, def: WidgetDef) => def.name ?? words(type);
+const words = (name: string) => name.replace(/(?<=[a-z0-9])(?=[A-Z])/g, " ").replace(/[_-]/g, " ").toLowerCase();
+const range = (spec: PropSpec): spec is { min: number; max: number } => "min" in spec;
+/** Props a request can set by choosing. Free text is left to forms. */
+const choosable = (def: WidgetDef) => Object.entries(def.props).filter(([, spec]) => !("maxLength" in spec)) as [string, readonly Value[] | { min: number; max: number }][];
+
+const NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, dozen: 12, fifteen: 15, twenty: 20, thirty: 30, fifty: 50, hundred: 100 };
+const numbers = (text: string) => [...text.toLowerCase().matchAll(/\d+|[a-z]+/g)].map(([t]) => (/^\d/.test(t) ? Number(t) : NUMBERS[t])).filter((n) => n !== undefined);
+
+/** A widget on the screen, as the model and the user know it. */
+function describe(node: Node, catalog: Catalog): string {
+  const def = catalog.widgets[node.type]!, shown = choosable(def).filter(([p]) => node.props[p] !== undefined).map(([p, spec]) => `${words(p)} ${words(String(node.props[p]))}`);
+  return `${node.props.title ? `"${node.props.title}". ` : ""}${titled(node.type, def)}: ${def.about}${shown.length ? ` (${shown.join(", ")})` : ""}`;
+}
+
+/** Words for a widget with these values, for labels: "kpi, revenue". */
+function name(type: string, props: Record<string, Value>, def: WidgetDef): string {
+  const said = choosable(def).filter(([p, spec]) => !range(spec) && typeof props[p] === "string" && props[p] !== "all").map(([p]) => words(String(props[p])));
+  return [titled(type, def), ...said].join(", ");
 }
 
 /**
- * The one tool that lets a model change the UI. `commit` validates, so a bad op comes back as an error it can fix.
- * Pass the user's catalog (`ui.catalog`) to name only the widgets they may have.
+ * A widget as separate options: on its own, and once for each value of its first list of words. "One big
+ * number" says little, but "kpi: metric conversion" is something a model can match a request against.
  */
-export function patchTool(commit: (ops: Op[], why: string) => Promise<Tree> | Tree, catalog?: Catalog): Tool {
-  return {
-    name: "patch_ui",
-    description: "Change this user's screen. Ops apply in order, all or nothing.",
-    inputSchema: {
-      type: "object",
-      required: ["why", "ops"],
-      properties: {
-        why: { type: "string", description: 'Short label for this change, e.g. "Add low stock list"' },
-        ops: {
-          type: "array",
-          items: {
-            type: "object",
-            required: ["op"],
-            properties: {
-              op: { enum: ["insert", "set", "move", "remove", "density"] },
-              id: { type: "string" },
-              type: catalog ? { enum: Object.keys(catalog.widgets) } : { type: "string" },
-              props: { type: "object" },
-              size: { enum: ["s", "m", "l"] },
-              after: { type: "string", description: 'id of a widget, or "start"; omit for the end' },
-              prop: { type: "string", description: 'For set: a prop name, "title" or "size"' },
-              value: {},
-            },
-          },
-        },
+function variants(type: string, def: WidgetDef): { key: string; prop?: string; value?: Value; text: string }[] {
+  const base = { key: type, text: `${titled(type, def)}: ${def.about}` };
+  const first = choosable(def).find((x): x is [string, readonly Value[]] => !range(x[1]) && typeof x[1][0] === "string");
+  if (!first) return [base];
+  const [prop, spec] = first;
+  return [base, ...spec.map((value) => ({ key: `${type}: ${value}`, prop, value, text: `${titled(type, def)}, ${words(prop)} ${words(String(value))}. ${def.about}` }))];
+}
+
+/* ---------- questions ---------- */
+
+/** Every question about one request. All are answered together, in one call. */
+export function questions({ text, catalog, tree }: Request): Record<string, Question> {
+  const widgets = Object.entries(catalog.widgets), out: Record<string, Question> = {
+    intent: {
+      type: "choice",
+      instructions: "The user typed this into their dashboard. What should happen to the dashboard?",
+      criteria: {
+        show: "Show something, or change what a widget shows: which items, which period, how many, what kind of chart. Any topic, question, worry or problem that a widget would inform them about counts",
+        ...Object.fromEntries(Object.entries(MOVES).map(([k, [meaning]]) => [k, meaning])),
+        screen: "Change the screen as a whole: tighter, roomier, undo, or wipe everything",
+        other: "Nothing. They want advice, a reason why, a prediction, a file, small talk, or a job done in the business, such as sending, paying, booking or cancelling",
       },
     },
-    execute: async ({ ops, why }) => ({ widgets: (await commit(ops, String(why ?? "Change").slice(0, 90))).nodes }),
+    several: { type: "noul", instructions: "Does the user ask for two or more separate things, or name two or more widgets?" },
+    screen: { type: "choice", instructions: "If they want to change the screen as a whole, how?", criteria: Object.fromEntries(Object.entries(SCREEN).map(([k, [meaning]]) => [k, meaning])) },
+    widget: {
+      type: "choice",
+      instructions: "Which of these shows what the user is talking about? Go by what they need to know, not by matching words.",
+      criteria: { ...Object.fromEntries(widgets.flatMap(([type, def]) => variants(type, def).map((v) => [v.key, v.text]))), missing: "None of them: what they want to see isn't here" },
+    },
   };
+  if (tree.nodes.length)
+    out.target = {
+      type: "choice",
+      instructions: "Which widget on the user's screen are they talking about?",
+      criteria: {
+        ...Object.fromEntries(tree.nodes.map((n) => [n.id, describe(n, catalog)])),
+        "(that)": 'They point without saying which: "this", "that one", "it"',
+        "(absent)": "Something that isn't on the screen",
+      },
+    };
+  const found = numbers(text);
+  for (const [type, def] of widgets) {
+    const listed = variants(type, def)[1]?.prop;
+    for (const [prop, spec] of choosable(def)) {
+      if (prop === listed) continue;
+      const values = range(spec) ? [...new Set(found)].filter((n) => n >= spec.min && n <= spec.max) : spec;
+      if (!values.length) continue;
+      out[`${type}.${prop}`] = {
+        type: "choice",
+        instructions: `For the ${titled(type, def)}, which ${words(prop)} do they ask for?`,
+        criteria: {
+          ...Object.fromEntries(values.map((v) => [String(v), words(String(v))])),
+          "(unsaid)": `They don't say which ${words(prop)}`,
+          ...(!range(spec) && typeof spec[0] === "string" && { "(other)": `They ask for a ${words(prop)} that isn't in this list` }),
+        },
+      };
+    }
+  }
+  return out;
 }
 
-/** Pass the user's own catalog and screen (`ui.catalog`, `ui.tree`), so the model never hears of anything they may not have. */
-export function systemPrompt(catalog: Catalog, tree: Tree, about = "an app"): string {
-  return `You are the assistant inside ${about}. CURRENT UI is the user's screen, and you reshape it for them with patch_ui as you talk.
-Use only widgets, props and sizes in the catalog. Change only what they ask for, and prefer set over remove plus insert.
-Sizes on a 12 column grid: s=3, m=6, l=12. If the catalog can't do something, say so and offer the nearest thing.
-Reply in one or two plain sentences, without describing JSON or tools.
-CATALOG: ${JSON.stringify(catalog.widgets)}
-CURRENT UI: ${JSON.stringify(tree)}`;
+/* ---------- answers ---------- */
+
+/** How much "(absent)" counts against a widget that is there. */
+const ABSENT = 0.7;
+
+const chance = (a: Answer | undefined, option: string) => (a?.type === "choice" && Object.hasOwn(a.probabilities, option) ? a.probabilities[option]! : 0);
+
+/** The values a request asks for on one widget, and how sure that is. Null if it asks for one the user can't have. */
+function values(type: string, def: WidgetDef, answers: Record<string, Answer>): { props: Record<string, Value>; p: number } | null {
+  const props: Record<string, Value> = {}, all = variants(type, def), sum = all.reduce((s, v) => s + chance(answers.widget, v.key), 0);
+  let p = 1;
+  const top = all.reduce((a, b) => (chance(answers.widget, b.key) > chance(answers.widget, a.key) ? b : a));
+  if (top.prop && sum) {
+    // How sure the value is, given the widget. A shaky value matters, because it is often what they asked for.
+    if (chance(answers.widget, top.key) / sum >= 0.5) props[top.prop] = top.value!;
+    else p *= 0.7;
+  }
+  for (const [prop, spec] of choosable(def)) {
+    const a = answers[`${type}.${prop}`];
+    if (a?.type !== "choice") continue;
+    const sure = chance(a, a.choice);
+    if (a.choice === "(other)" && sure >= 0.6) return null;
+    if (a.choice === "(unsaid)" || a.choice === "(other)") continue;
+    if (sure < 0.5) { p *= 0.8; continue; } // leave a shaky detail out, and be a little less sure of the whole
+    props[prop] = range(spec) ? Number(a.choice) : spec.find((v) => String(v) === a.choice)!;
+  }
+  return { props, p };
 }
 
-/** What a small local model returns: a reply if it is sure, or null to pass the request on. */
-export type Local = (text: string) => Promise<string | null> | string | null;
-export type Remote = (text: string) => Promise<string>;
-
-/** Tries the free local model first and pays for the large one only when it declines. */
-export function route(local: Local, remote: Remote) {
-  return async (text: string): Promise<{ reply: string; by: "local" | "remote" }> => {
-    const reply = await local(text);
-    return reply === null ? { reply: await remote(text), by: "remote" } : { reply, by: "local" };
-  };
+/** Adds a widget with these values, or changes the one that is there. */
+function show(type: string, props: Record<string, Value>, { catalog, tree }: Request, target: Answer | undefined): Op[] {
+  const def = catalog.widgets[type]!, subject = Object.keys(props).filter((p) => typeof props[p] === "string");
+  const same = tree.nodes.filter((n) => n.type === type), there = same.find((n) => subject.every((p) => n.props[p] === props[p])) ?? same.find((n) => chance(target, n.id) >= 0.6);
+  if (there) return Object.entries(props).filter(([p, v]) => there.props[p] !== v).map(([prop, value]) => ({ op: "set", id: there.id, prop, value }));
+  const stem = [type, ...subject.map((p) => String(props[p]))].map(words).join(" ").replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 26) || "widget";
+  let id = stem;
+  for (let n = 2; id === "start" || tree.nodes.some((x) => x.id === id); n++) id = `${stem}-${n}`;
+  return [{ op: "insert", id, type, ...(Object.keys(props).length && { props }) }];
 }
+
+function moveOps(move: Move, node: Node, { catalog, tree }: Request): Op[] {
+  if (move === "remove") return [{ op: "remove", id: node.id }];
+  if (move === "first") return tree.nodes[0]?.id === node.id ? [] : [{ op: "move", id: node.id, after: "start" }];
+  if (move === "last") return tree.nodes.at(-1)?.id === node.id ? [] : [{ op: "move", id: node.id }];
+  const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
+  return to ? [{ op: "set", id: node.id, prop: "size", value: to }] : [];
+}
+
+/** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
+export function readings(request: Request, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value> })[]; missing: number; offTopic: number } {
+  const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { intent, widget, target, screen } = answers;
+  const other = chance(intent, "other"), missing = chance(widget, "missing"), likely = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0), best = Math.max(0, ...Object.keys(catalog.widgets).map(likely));
+  // "whats failing" may not sound like a request, but a widget that clearly answers it says that it is one.
+  const lent = other < 0.7 ? other * Math.max(0, best - 0.5) * 2 : 0;
+  let unlisted = 0;
+
+  for (const [type, def] of Object.entries(catalog.widgets)) {
+    let p = (chance(intent, "show") + lent) * likely(type);
+    if (p < 0.02) continue;
+    const said = values(type, def, answers);
+    if (!said) { unlisted += p; continue; }
+    // If just this is on the screen already, "what they mean isn't on the screen" speaks against it.
+    if (tree.nodes.some((n) => n.type === type && Object.entries(said.props).every(([k, v]) => typeof v !== "string" || n.props[k] === v))) p *= 1 - ABSENT * chance(target, "(absent)");
+    options.push({ label: `Show ${name(type, said.props, def)}`, ops: show(type, said.props, request, target), p: p * said.p, type, props: said.props });
+  }
+  // A number and a chart of the same thing are one answer, not a tie. The likelier one speaks for both.
+  const subject = (o: (typeof options)[number]) => { const v = variants(o.type!, catalog.widgets[o.type!]!)[1]; return v?.prop && o.props?.[v.prop] !== undefined ? `${v.prop}=${o.props[v.prop]}` : undefined; };
+  const shown = options.map((o) => ({ o, about: subject(o), p: o.p }));
+  for (const { o, about } of shown) if (about) o.p = shown.reduce((s, x) => s + (x.about === about ? x.p : 0), 0) - shown.filter((x) => x.about === about && x.p > (shown.find((y) => y.o === o)?.p ?? 0)).length * 1e-6;
+  // "that one": the last thing touched, or the only thing there is.
+  const pointed = tree.nodes.filter((n) => last.includes(n.id)), that = pointed.length ? pointed : tree.nodes.length === 1 ? tree.nodes : [];
+  for (const node of tree.nodes) {
+    const on = chance(target, node.id) + (that.includes(node) ? chance(target, "(that)") : 0), def = catalog.widgets[node.type]!;
+    for (const move of Object.keys(MOVES) as Move[]) {
+      const p = chance(intent, move) * on;
+      if (p >= 0.02) options.push({ label: `${MOVES[move][1]} ${name(node.type, node.props, def)}`, ops: moveOps(move, node, request), p, type: node.type, target: node.id });
+    }
+    // "make it a bar chart" sets a value on the widget they point at.
+    if (that.includes(node)) {
+      const p = chance(intent, "show") * chance(target, "(that)"), said = p >= 0.02 ? values(node.type, def, answers) : null;
+      if (said && Object.keys(said.props).length) options.push({ label: `Change ${name(node.type, { ...node.props, ...said.props }, def)}`, ops: Object.entries(said.props).filter(([k, v]) => node.props[k] !== v).map(([prop, value]) => ({ op: "set", id: node.id, prop, value })), p: p * said.p, type: node.type, target: node.id, props: said.props });
+    }
+  }
+  for (const [k, [, label]] of Object.entries(SCREEN) as [Screen, readonly [string, string]][]) {
+    const p = chance(intent, "screen") * chance(screen, k);
+    if (p < 0.02) continue;
+    const ops: Op[] = k === "undo" ? [] : k === "clear" ? tree.nodes.map((n) => ({ op: "remove", id: n.id })) : [{ op: "density", value: k === "compact" ? "compact" : "comfortable" }];
+    options.push({ label, ops, p, ...(k === "undo" && { undo: true as const }) });
+  }
+  return { options: options.sort((a, b) => b.p - a.p), missing: (chance(intent, "show") + lent) * missing + (Object.keys(MOVES) as Move[]).reduce((s, m) => s + chance(intent, m), 0) * chance(target, "(absent)") + unlisted, offTopic: other - lent };
+}
+
+/** What the questions are about. */
+export function describeState({ text, tree, catalog, about, last = [] }: Request, whole?: string) {
+  const touched = tree.nodes.filter((n) => last.includes(n.id)).map((n) => describe(n, catalog));
+  return { ...(about && { app: about }), ...(touched.length && { "last changed": touched }), ...(whole && { "part of": whole }), request: text };
+}
+
+/** "show top products and low stock": the parts of a longer request. */
+const split = (text: string) => text.split(/\s*(?:[,;]|\band then\b|\bthen\b|\band\b|\bplus\b)\s*/i).filter((t) => /[a-z0-9]/i.test(t));
+
+function judge(request: Request, answers: Record<string, Answer>, limits: Limits): Outcome {
+  const { options, missing, offTopic } = readings(request, answers), [top] = options;
+  if (!top || top.p < limits.ask || Math.max(missing, offTopic) > top.p) return { kind: "cant", reason: offTopic > missing ? "off-topic" : "missing" };
+  const plain = ({ label, ops, undo, p }: Suggestion): Suggestion => ({ label, ops, p, ...(undo && { undo }) });
+  const guesses = options.filter((o) => (o.ops.length || o.undo) && o.p >= limits.ask).slice(0, 3).map(plain);
+  if (top.p < limits.act && guesses.length) return { kind: "ask", options: guesses };
+  return top.ops.length || top.undo ? { kind: "do", ...plain(top) } : { kind: "same", label: top.label };
+}
+
+/** "hide the sales charts": asks about every widget on the screen, yes or no, and moves all that fit. */
+async function each(request: Request, move: Move, p: number, decide: Decider): Promise<Suggestion | null> {
+  const { tree, catalog } = request, ids = tree.nodes.map((n) => n.id);
+  const answers = await decide(describeState(request), Object.fromEntries(tree.nodes.map((n) => [n.id, { type: "noul" as const, instructions: `Is this one of the widgets they mean? ${describe(n, catalog)}` }])));
+  const meant = tree.nodes.filter((n) => { const a = answers[n.id]; return a?.type === "noul" && a.noul >= 0.6; });
+  // Matching nearly everything means the question wasn't understood. Wiping the screen has its own request.
+  if (!meant.length || meant.length === ids.length) return null;
+  const ops = (move === "first" ? [...meant].reverse() : meant).flatMap((n) => moveOps(move, n, request));
+  return { label: `${MOVES[move][1]} ${meant.map((n) => name(n.type, n.props, catalog.widgets[n.type]!)).join("; ")}`, ops, p };
+}
+
+/** Works out what a request means for this user's screen. Nothing is changed or saved. */
+export async function interpret(request: Request, decide: Decider, limits: Limits = LIMITS): Promise<Outcome> {
+  const answers = await decide(describeState(request), questions(request)), several = answers.several?.type === "noul" ? answers.several.noul : 0;
+  const whole = judge(request, answers, limits), parts = split(request.text);
+
+  if (several >= 0.5 && parts.length > 1 && parts.length <= 4) {
+    const heard = await Promise.all(parts.map((text) => decide(describeState({ ...request, text }, request.text), questions({ ...request, text }))));
+    const done: Suggestion[] = [], unsure: string[] = [];
+    let { tree } = request;
+    heard.forEach((a, i) => {
+      const one = judge({ ...request, text: parts[i]!, tree }, a, limits);
+      if (one.kind === "do" && !one.undo) { done.push(one); tree = propose(request.catalog, [], one.ops, tree); }
+      else if (one.kind !== "same") unsure.push(parts[i]!);
+    });
+    // If the parts make no sense on their own, the "and" probably wasn't a list.
+    if (done.length && (done.length > 1 || whole.kind !== "do"))
+      return { kind: "do", label: done.map((d) => d.label).join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(unsure.length && { unsure }) };
+  }
+
+  const move = (Object.keys(MOVES) as Move[]).find((m) => chance(answers.intent, m) >= 0.5);
+  if (move && request.tree.nodes.length > 1 && (several >= 0.5 || whole.kind === "ask")) {
+    const all = await each(request, move, chance(answers.intent, move), decide);
+    if (all?.ops.length) return { kind: "do", ...all };
+  }
+  return whole;
+}
+
+export { createAskHandler, httpAsk, type Ask, type AskHandlerOptions } from "./http.js";

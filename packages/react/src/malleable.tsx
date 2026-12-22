@@ -5,6 +5,9 @@ type Spec<T> = T extends number ? readonly T[] | { min: number; max: number } : 
 type Editable<P> = { [K in keyof P]?: Spec<NonNullable<P[K]>> };
 
 export interface MalleableOptions<P> {
+  /** What people call it. Made from the widget's key if left out. */
+  name?: string;
+  /** What it shows, in one plain sentence. The AI goes by this. */
   about: string;
   sizes: readonly Size[];
   /** Props a user may change, and the values allowed. */
@@ -18,14 +21,14 @@ export type Malleable<P> = ComponentType<P> & { malleable: WidgetDef & { fixed: 
 
 /** Marks an existing component as something users can place and adjust. The component itself doesn't change. */
 export function malleable<P extends object>(Widget: ComponentType<P>, options: MalleableOptions<P>): Malleable<P> {
-  const { about, sizes, props = {}, fixed = [] } = options;
+  const { name, about, sizes, props = {}, fixed = [] } = options;
   const both = fixed.find((name) => Object.hasOwn(props, name));
   if (both) throw new Error(`${both} can't be both fixed and editable`);
   const defaults: Record<string, Value> = {};
   for (const [name, spec] of Object.entries(props) as [string, any][])
     defaults[name] = (options.defaults as Record<string, Value> | undefined)?.[name] ?? (Array.isArray(spec) ? spec[0] : "min" in spec ? spec.min : "");
   const Wrapped = (p: P) => <Widget {...p} />;
-  return Object.assign(Wrapped, { malleable: { about, sizes, props: props as WidgetDef["props"], defaults, fixed } });
+  return Object.assign(Wrapped, { malleable: { ...(name && { name }), about, sizes, props: props as WidgetDef["props"], defaults, fixed } });
 }
 
 export interface AppOptions {

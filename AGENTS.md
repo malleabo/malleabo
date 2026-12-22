@@ -6,7 +6,7 @@ Read this and `README.md` before changing anything. Owner: Andrew (GitHub `ether
 
 An open source kit for apps that each user reshapes by asking. A developer lists widgets in a catalog. A user's changes are saved as JSON deltas and replayed over the app's own screen, so they survive releases. The planned business is a hosted service around the free kit.
 
-The website, docs and demo live in the `website` repo, checked out next to this one. It carries a copy of the built core: after changing `packages/core`, run `npm run sync-core` there.
+The website, docs and demo live in the `website` repo, checked out next to this one. It carries a copy of the built core: after changing `packages/core` or `packages/ai`, run `npm run sync` there.
 
 ## Commands
 
@@ -28,16 +28,18 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 8. `docs/save-api.md` describes what `httpStore` sends and expects. Change them together.
 9. Access fails closed: a missing, unknown or odd grant allows less, never more. The manifest is for a good experience; `allows()` in the data endpoint is the lock.
 10. A restricted catalog replays edits on the full one and hides the rest at the end, so an edit placed next to a hidden widget still works.
+11. The model only picks from options that code wrote. Never let it write ops, ids or values.
+12. Changing a question in `packages/ai` changes accuracy. Measure with `bench.js` in the `model` repo: tune on `dev`, and look at `test` once at the end.
 
 ## Decided
 
 - Edits can be saved in the browser or on a server, chosen with the `store` setting.
-- The server decides what each user may have, and sends a manifest that the screen, tools and embedded model follow. This part is in the free kit.
+- The server decides what each user may have, and sends a manifest that the screen and the questions follow. This part is in the free kit.
 - First customer: B2B SaaS dashboards, not shopper-facing stores.
 - New apps can start from a blank search box. Existing apps start from their current screen (`catalog.base`).
 - Users will be able to share setups within a team. This needs roles and is not built.
 - The AI does not write new widgets in v1.
-- Small local model first, large model only when it isn't sure.
+- Requests are answered by a hosted decision model ("System One": Clef, Jev, Gemini Decision). Code writes the questions from the catalog and turns the answers into ops. The earlier design, with a model embedded in the page, is tagged `embedded-model`.
 
 ## Proposed, not confirmed by Andrew
 
@@ -48,6 +50,9 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 
 ## Known gaps
 
+- The final questions scored 97% on development apps. The hidden apps and the shop were last scored on an earlier version (94% and 66%), and need a rerun. Longer requests and lists haven't been scored at all.
+- Only Clef-flash has been measured. `jev` and `gemini` follow their documentation but have never been called.
+- "Unpaid orders at the top" moves the list without filtering it.
 - Nothing is on npm, and packages have no README of their own.
 - Availability of the npm scope and trademark is not confirmed.
 

@@ -19,6 +19,7 @@
     }
   },
   "dependencies": {
+    "@malleabo/ai": "0.0.1",
     "@malleabo/core": "0.0.1"
   },
   "peerDependencies": {

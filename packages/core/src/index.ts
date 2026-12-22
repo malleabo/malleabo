@@ -7,6 +7,9 @@ export type Value = string | number | boolean;
 export type PropSpec = readonly Value[] | { min: number; max: number } | { maxLength: number };
 
 export interface WidgetDef {
+  /** What people call it, such as "Orders to ship". Made from the widget's key if left out. */
+  name?: string;
+  /** What it shows, in one plain sentence. The AI goes by this, so say what someone would look here for. */
   about: string;
   sizes: readonly Size[];
   props: Record<string, PropSpec>;

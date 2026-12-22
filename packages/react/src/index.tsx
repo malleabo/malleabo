@@ -1,5 +1,6 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { propose, resolve, restrict, type Catalog, type Conflict, type Delta, type DeltaStore, type Grants, type Key, type Op, type Size, type Tree } from "@malleabo/core";
+import type { Ask, Outcome, Suggestion } from "@malleabo/ai";
 
 export { catalogFrom, malleable, type AppOptions, type Malleable, type MalleableOptions } from "./malleable.js";
 
@@ -51,6 +52,13 @@ export interface MalleaboUI {
   deltas: Delta[];
   /** The catalog as this user may use it. Give this one to prompts, tools and models. */
   catalog: Catalog;
+  /**
+   * Works out what the user typed and, if that is clear, does it and saves it. Show the outcome: what was
+   * done, a few suggestions as buttons, or that it can't be done. Needs the `ask` option.
+   */
+  ask(text: string): Promise<Outcome>;
+  /** Does one of the suggestions from `ask`. */
+  choose(suggestion: Suggestion, text: string): Promise<void>;
   commit(ops: Op[], why: string): Promise<Tree>;
   undo(): Promise<void>;
   setOff(id: string, off: boolean): Promise<void>;
@@ -65,6 +73,8 @@ export interface MalleaboOptions extends Key {
    * if everyone may have everything.
    */
   access?: Grants | (() => Promise<Grants>) | null;
+  /** `httpAsk(url)` lets users change the screen by typing. Create it once, like the store. */
+  ask?: Ask;
   /** Your kill switch: false shows the base UI and saves nothing. */
   enabled?: boolean;
 }
@@ -139,10 +149,26 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
   );
 
   const { tree, conflicts } = useMemo(() => resolve(mine, deltas), [mine, deltas]);
+  const undo = useCallback(() => change(() => store.undo(scope.key)), [store, scope, change]);
+
+  const last = useRef<{ scope: object; ids: string[] } | null>(null); // so "make that bigger" has something to mean
+  const choose = useCallback(async ({ ops, undo: back }: Suggestion, text: string) => {
+    if (back) return latest.current.length ? undo() : undefined;
+    await commit(ops, text.slice(0, 90));
+    last.current = { scope, ids: ops.flatMap((op) => (op.op === "density" || op.op === "remove" ? [] : [op.id])) };
+  }, [commit, undo, scope]);
+  const { ask: listen } = options;
+  const ask = useCallback(async (text: string): Promise<Outcome> => {
+    if (!listen) throw new Error("useMalleabo needs the `ask` option for this.");
+    if (!enabled) throw new Error("Customizing is switched off.");
+    const outcome = await listen({ text, deltas: latest.current, last: last.current?.scope === scope ? last.current.ids : [], version: mine.version });
+    if (outcome.kind === "do") await choose(outcome, text);
+    return outcome;
+  }, [listen, enabled, scope, mine, choose]);
+
   return {
-    ready, error, tree, conflicts, deltas, catalog: mine, commit,
+    ready, error, tree, conflicts, deltas, catalog: mine, commit, ask, choose, undo,
     reload: useCallback(() => load(true), [load]),
-    undo: useCallback(() => change(() => store.undo(scope.key)), [store, scope, change]),
     setOff: useCallback((id: string, off: boolean) => change(() => store.setOff(scope.key, id, off)), [store, scope, change]),
   };
 }

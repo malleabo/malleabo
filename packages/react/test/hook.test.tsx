@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browserStore, defineCatalog, memoryStore, StaleError, type DeltaStore, type Grants, type Key, type Op } from "@malleabo/core";
+import type { Ask, Outcome } from "@malleabo/ai";
 import { useMalleabo, type MalleaboUI } from "../src/index.js";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -52,7 +53,7 @@ const guarded = defineCatalog({
   base: { density: "comfortable", nodes: [{ id: "pay", type: "Pay", size: "s", props: {} }, { id: "kpi", type: "Kpi", size: "s", props: {} }] },
 });
 let drawn: string[][];
-function Guarded(props: { store: DeltaStore; user: string; access?: Grants | null | (() => Promise<Grants>); enabled?: boolean }) {
+function Guarded(props: { store: DeltaStore; user: string; access?: Grants | null | (() => Promise<Grants>); enabled?: boolean; ask?: Ask }) {
   ui = useMalleabo({ catalog: guarded, app: "shop", ...props });
   drawn.push(ui.tree.nodes.map((n) => n.id));
   return null;
@@ -122,6 +123,31 @@ it("a save doesn't ask for access again, but one made before access arrives does
   const before = asked;
   await act(async () => void (await ui.commit(insert("a"), "Add a")));
   expect([ids(), asked]).toEqual([["kpi", "a"], before]);
+});
+
+it("ask does what is clear, remembers what it touched, and leaves guesses to the user", async () => {
+  const store = memoryStore(), heard: Parameters<Ask>[0][] = [];
+  let answer: Outcome = { kind: "do", label: "Show kpi", ops: [{ op: "insert", id: "k", type: "Kpi" }], p: 0.9 };
+  const ask: Ask = async (input) => { heard.push(input); return answer; };
+  await guard({ store, user: "ana", ask });
+  await act(async () => void (await ui.ask("show the number")));
+  expect(ids()).toEqual(["pay", "kpi", "k"]);
+  expect(ui.deltas[0]!.why).toBe("show the number");
+  answer = { kind: "ask", options: [{ label: "Remove kpi", ops: [{ op: "remove", id: "k" }], p: 0.3 }] };
+  let out!: Outcome;
+  await act(async () => { out = await ui.ask("hmm, that"); });
+  expect([heard[1]!.last, heard[1]!.deltas.length, heard[1]!.version]).toEqual([["k"], 1, 1]);
+  expect(ids()).toEqual(["pay", "kpi", "k"]);
+  await act(async () => { if (out.kind === "ask") await ui.choose(out.options[0]!, "hmm, that"); });
+  expect(ids()).toEqual(["pay", "kpi"]);
+  answer = { kind: "do", label: "Undo the last change", ops: [], undo: true, p: 0.9 };
+  await act(async () => void (await ui.ask("undo")));
+  expect(ids()).toEqual(["pay", "kpi", "k"]);
+  await guard({ store, user: "bo", ask });
+  await act(async () => void (await ui.ask("undo"))); // nothing to undo: no error
+  expect(heard.at(-1)!.last).toEqual([]); // and nothing left over from the last user
+  await guard({ store, user: "ana" });
+  await expect(ui.ask("x")).rejects.toThrow(/`ask` option/);
 });
 
 it("reports a failed load, and reload recovers", async () => {

@@ -8,7 +8,7 @@ Early scaffold: the API will change, and nothing is on npm yet.
 | --- | --- |
 | `@malleabo/core` | Catalog, delta format, resolver, migrations, release check, access rules, browser storage, and an API client and handler (`/http`). No dependencies. |
 | `@malleabo/react` | `malleable()` wrapper, `useMalleabo` hook and `<Surface>` renderer. |
-| `@malleabo/ai` | The `patch_ui` tool, a system prompt, and a local-first model router. |
+| `@malleabo/ai` | Turns what a user types into changes, with a decision model such as Clef, Jev or Gemini Decision. |
 | `@malleabo/postgres` | Delta storage in your own Postgres. |
 
 The landing page, docs and live demo are in the separate `website` repo.
@@ -52,6 +52,15 @@ function Dashboard({ user, storeId }) {
 ```
 
 If saved edits can't be loaded, `ui.error` is set and the base screen stays up. Call `ui.reload()` to try again.
+
+## Let users ask
+
+```tsx
+const ui = useMalleabo({ catalog, store, ask: httpAsk("/api/ask"), app: "shop", user });
+await ui.ask("hide refunds and put low stock first");
+```
+
+The catalog becomes multiple-choice questions, and a decision model picks the answers. It can't invent a widget, and it is never offered what the user may not have. No training needed. [Read how to set it up](docs/asking.md).
 
 ## Choose where edits are saved
 
