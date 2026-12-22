@@ -38,7 +38,7 @@ export function createHandler({ catalog, store, app, user }: HandlerOptions) {
       return json(200, { ok: true });
     }
     const { delta, seen } = body ?? {};
-    if (typeof delta?.id !== "string" || delta.id.length > 64 || typeof delta.why !== "string" || !Number.isInteger(seen) || !Array.isArray(delta.ops) || delta.ops.length > 100)
+    if (typeof delta?.id !== "string" || delta.id.length > 64 || typeof delta.why !== "string" || (seen !== null && typeof seen !== "string") || !Array.isArray(delta.ops) || delta.ops.length > 100)
       return json(400, { error: "That isn't a valid delta." });
     if (delta.base !== catalog.version) return json(422, { error: "The app was updated. Reload and try again." });
     try {

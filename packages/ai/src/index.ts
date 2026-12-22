@@ -42,7 +42,7 @@ export function patchTool(commit: (ops: Op[], why: string) => Promise<Tree> | Tr
 }
 
 export function systemPrompt(catalog: Catalog, tree: Tree, about = "an app"): string {
-  return `You are the assistant inside ${about}. The user starts with an empty page and you shape it for them with patch_ui as you talk.
+  return `You are the assistant inside ${about}. CURRENT UI is the user's screen, and you reshape it for them with patch_ui as you talk.
 Use only widgets, props and sizes in the catalog. Change only what they ask for, and prefer set over remove plus insert.
 Sizes on a 12 column grid: s=3, m=6, l=12. If the catalog can't do something, say so and offer the nearest thing.
 Reply in one or two plain sentences, without describing JSON or tools.

@@ -29,12 +29,13 @@ export function postgresStore(db: Queryable): DeltaStore {
       return rows.map(toDelta);
     },
     async append({ app, user }, d, seen) {
-      // seq is the row count, so two devices saving at once collide on the primary key.
+      // Two devices saving at once pick the same seq, so the primary key lets only one through.
       const { rows } = await db.query(
         `insert into malleabo_deltas (app, user_id, seq, id, base, why, ops)
-         select $1::text, $2::text, $3::integer, $4::text, $5::integer, $6::text, $7::jsonb
-         where (select count(*) from malleabo_deltas where app = $1 and user_id = $2) = $3::integer
-         on conflict (app, user_id, seq) do nothing returning seq`,
+         select $1::text, $2::text, coalesce(max(seq) + 1, 0), $4::text, $5::integer, $6::text, $7::jsonb
+         from malleabo_deltas where app = $1 and user_id = $2
+         having (array_agg(id order by seq desc))[1] is not distinct from $3::text
+         on conflict do nothing returning seq`,
         [app, user, seen, d.id, d.base, d.why, JSON.stringify(d.ops)],
       );
       if (!rows.length) throw new StaleError();

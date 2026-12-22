@@ -9,10 +9,11 @@ it("stores, orders, toggles and undoes deltas per user", async () => {
   const db = new PGlite();
   await db.query(schema);
   const store = postgresStore(db), ana = { app: "shop", user: "ana" }, bo = { app: "shop", user: "bo" };
-  await store.append(ana, delta("one"), 0);
-  await store.append(ana, delta("two"), 1);
-  await store.append(bo, delta("one"), 0);
-  await expect(store.append(ana, delta("late"), 1)).rejects.toThrow(StaleError);
+  await store.append(ana, delta("one"), null);
+  await store.append(ana, delta("two"), "one");
+  await store.append(bo, delta("one"), null);
+  await expect(store.append(ana, delta("late"), "one")).rejects.toThrow(StaleError);
+  await expect(store.append(ana, delta("late"), null)).rejects.toThrow(StaleError);
 
   await store.setOff(ana, "one", true);
   expect((await store.list(ana)).map((d) => [d.id, d.off])).toEqual([["one", true], ["two", false]]);
@@ -20,6 +21,8 @@ it("stores, orders, toggles and undoes deltas per user", async () => {
   expect((await allUsers(db, "shop")).map((u) => [u.user, u.deltas.length])).toEqual([["ana", 2], ["bo", 1]]);
 
   await store.undo(ana);
-  await store.append(ana, delta("three"), 1);
+  await store.append(ana, delta("three"), "one");
   expect((await store.list(ana)).map((d) => d.id)).toEqual(["one", "three"]);
+  // A device that still has "two" sees the same count but a different history.
+  await expect(store.append(ana, delta("late"), "two")).rejects.toThrow(StaleError);
 }, 30_000);

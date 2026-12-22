@@ -32,11 +32,11 @@ it("the browser store and server handler work together, and the server has the l
   const store = httpStore("https://shop.test/api/malleabo", async (url, init) => handle(new Request(url as string, init)));
   const key = { app: "shop", user: "someone-else" }; // ignored: the session decides
 
-  await store.append(key, edit, 0);
+  await store.append(key, edit, null);
   expect(await store.list(key)).toHaveLength(1);
   expect(await db.list({ app: "shop", user: "ana" })).toHaveLength(1);
-  await expect(store.append(key, { ...edit, id: "b" }, 0)).rejects.toThrow(StaleError);
-  await expect(store.append(key, { ...edit, id: "b", ops: [{ op: "insert", id: "x", type: "Script" }] }, 1)).rejects.toThrow(/not in version 1/);
+  await expect(store.append(key, { ...edit, id: "b" }, null)).rejects.toThrow(StaleError);
+  await expect(store.append(key, { ...edit, id: "b", ops: [{ op: "insert", id: "x", type: "Script" }] }, "a")).rejects.toThrow(/not in version 1/);
   await store.setOff(key, "a", true);
   expect((await store.list(key))[0]!.off).toBe(true);
   await store.undo(key);

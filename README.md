@@ -10,7 +10,8 @@ Early scaffold: the API will change, and nothing is on npm yet.
 | `@malleabo/react` | `malleable()` wrapper, `useMalleabo` hook and `<Surface>` renderer. |
 | `@malleabo/ai` | The `patch_ui` tool, a system prompt, and a local-first model router. |
 | `@malleabo/postgres` | Delta storage in your own Postgres. |
-| `examples/shop` | The landing page with its live demo, and the script that trains its small model. |
+
+The landing page, docs and live demo are in the separate `website` repo.
 
 ## Run it
 
@@ -18,7 +19,6 @@ Early scaffold: the API will change, and nothing is on npm yet.
 npm install
 npm test
 npm run build
-npm run shop   # http://localhost:4173
 ```
 
 ## Use it
@@ -64,6 +64,8 @@ const handle = createHandler({
 });
 export { handle as GET, handle as POST, handle as PATCH, handle as DELETE };
 ```
+
+If saved edits can't be loaded, `ui.error` is set and the base screen stays up. Call `ui.reload()` to try again.
 
 The handler checks every delta against the catalog and takes the user from your session. Your own data endpoints still need their own permission checks.
 

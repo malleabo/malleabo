@@ -61,7 +61,12 @@ it("checkRelease names the users a release would break", () => {
 
 it("memoryStore refuses a stale write", async () => {
   const store = memoryStore(), key = { app: "shop", user: "ana" };
-  await store.append(key, deltas[0]!, 0);
-  await expect(store.append(key, deltas[1]!, 0)).rejects.toThrow(StaleError);
+  await store.append(key, deltas[0]!, null);
+  await expect(store.append(key, deltas[1]!, null)).rejects.toThrow(StaleError);
   expect(await store.list(key)).toHaveLength(1);
+  // Another device undoes "a" and saves "b": same count, different history.
+  await store.undo(key);
+  await store.append(key, deltas[1]!, null);
+  await expect(store.append(key, deltas[2]!, "a")).rejects.toThrow(StaleError);
+  await store.append(key, deltas[2]!, "b");
 });

@@ -260,8 +260,8 @@ export class StaleError extends Error {
 
 export interface DeltaStore {
   list(key: Key): Promise<Delta[]>;
-  /** `seen` is how many deltas the caller had. Throws StaleError if that is out of date. */
-  append(key: Key, delta: Delta, seen: number): Promise<void>;
+  /** `seen` is the id of the newest delta the caller had, or null for none. Throws StaleError if that is out of date. */
+  append(key: Key, delta: Delta, seen: string | null): Promise<void>;
   setOff(key: Key, id: string, off: boolean): Promise<void>;
   /** Removes the newest delta. */
   undo(key: Key): Promise<void>;
@@ -277,7 +277,7 @@ export function memoryStore(): DeltaStore {
   return {
     list: async (key) => structuredClone(get(key)),
     append: async (key, delta, seen) => {
-      if (get(key).length !== seen) throw new StaleError();
+      if ((get(key).at(-1)?.id ?? null) !== seen) throw new StaleError();
       get(key).push(structuredClone(delta));
     },
     setOff: async (key, id, off) => {

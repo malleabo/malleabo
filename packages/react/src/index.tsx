@@ -1,5 +1,5 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { propose, resolve, type Catalog, type Delta, type DeltaStore, type Key, type Op, type Size, type Tree } from "@malleabo/core";
+import { propose, resolve, type Catalog, type Conflict, type Delta, type DeltaStore, type Key, type Op, type Size, type Tree } from "@malleabo/core";
 
 export { catalogFrom, malleable, type AppOptions, type Malleable, type MalleableOptions } from "./malleable.js";
 
@@ -37,54 +37,79 @@ export function Surface({ tree, components, app = {}, className }: { tree: Tree;
   );
 }
 
+export interface MalleaboUI {
+  /** True once saved edits have loaded. `tree` is the base screen until then. */
+  ready: boolean;
+  /** Why the last load failed, or null. */
+  error: Error | null;
+  /** Loads saved edits again. Never rejects: a failure is reported in `error`. */
+  reload(): Promise<void>;
+  tree: Tree;
+  /** Ops that no longer fit. Show these to the user. */
+  conflicts: Conflict[];
+  deltas: Delta[];
+  commit(ops: Op[], why: string): Promise<Tree>;
+  undo(): Promise<void>;
+  setOff(id: string, off: boolean): Promise<void>;
+}
+
 /** Loads a user's deltas and gives you the UI plus the calls that change it. */
-export function useMalleabo({ catalog, store, app, user, enabled = true }: { catalog: Catalog; store: DeltaStore; /** Your kill switch: false shows the base UI and saves nothing. */ enabled?: boolean } & Key) {
+export function useMalleabo({ catalog, store, app, user, enabled = true }: { catalog: Catalog; store: DeltaStore; /** Your kill switch: false shows the base UI and saves nothing. */ enabled?: boolean } & Key): MalleaboUI {
   const key = useMemo(() => ({ app, user }), [app, user]);
   const [deltas, setDeltas] = useState<Delta[]>([]);
   const [ready, setReady] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
   const latest = useRef<Delta[]>([]);
+  const active = useRef<Key | null>(null);
+  const loads = useRef(0);
 
-  const refresh = useCallback(async () => {
-    const next = await store.list(key);
-    latest.current = next;
-    setDeltas(next);
-  }, [store, key]);
-
-  useEffect(() => {
-    let live = true;
-    setReady(false);
-    latest.current = [];
-    setDeltas([]);
-    if (!enabled) return;
-    store.list(key).then((next) => {
-      if (!live) return;
+  const reload = useCallback(async () => {
+    if (active.current !== key) return; // a save that finished after the user changed
+    const load = ++loads.current;
+    try {
+      const next = await store.list(key);
+      if (load !== loads.current) return;
       latest.current = next;
       setDeltas(next);
       setReady(true);
-    });
+      setError(null);
+    } catch (e) {
+      if (load === loads.current) setError(e as Error);
+    }
+  }, [store, key]);
+
+  useEffect(() => {
+    setReady(false);
+    setError(null);
+    latest.current = [];
+    setDeltas([]);
+    if (!enabled) return;
+    active.current = key;
+    void reload();
     return () => {
-      live = false;
+      active.current = null;
+      loads.current++;
     };
-  }, [store, key, enabled]);
+  }, [reload, key, enabled]);
 
   const commit = useCallback(
     async (ops: Op[], why: string): Promise<Tree> => {
       if (!enabled) throw new Error("Customizing is switched off.");
       const tree = propose(catalog, latest.current, ops);
       try {
-        await store.append(key, { id: crypto.randomUUID(), base: catalog.version, why, ops }, latest.current.length);
+        await store.append(key, { id: crypto.randomUUID(), base: catalog.version, why, ops }, latest.current.at(-1)?.id ?? null);
       } finally {
-        await refresh(); // on a stale write this pulls in the other device's change
+        await reload(); // on a stale write this pulls in the other device's change
       }
       return tree;
     },
-    [catalog, store, key, refresh, enabled],
+    [catalog, store, key, reload, enabled],
   );
 
   const { tree, conflicts } = useMemo(() => resolve(catalog, deltas), [catalog, deltas]);
   return {
-    ready, tree, conflicts, deltas, commit,
-    undo: useCallback(async () => { await store.undo(key); await refresh(); }, [store, key, refresh]),
-    setOff: useCallback(async (id: string, off: boolean) => { await store.setOff(key, id, off); await refresh(); }, [store, key, refresh]),
+    ready, error, reload, tree, conflicts, deltas, commit,
+    undo: useCallback(async () => { await store.undo(key); await reload(); }, [store, key, reload]),
+    setOff: useCallback(async (id: string, off: boolean) => { await store.setOff(key, id, off); await reload(); }, [store, key, reload]),
   };
 }
