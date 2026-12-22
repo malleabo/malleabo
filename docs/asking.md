@@ -163,6 +163,10 @@ Content-Type: application/json
 
 The answer is an [outcome](#outcomes), such as `{ "kind": "do", "label": "Remove refunds", "ops": [...], "p": 0.8 }`. The route saves nothing. Errors are `{ "error": "..." }`: 400 for a bad request, 401 when signed out, 422 if `version` is out of date, 429 when `allow` says no, and 502 if the model fails.
 
+## Sizes
+
+"Expand the orders tile" and "make it smaller" go one step, among the `sizes` you gave the widget. "Full width", "half the row" and "as small as possible" go straight there. If a widget should be able to fill the row, include `"l"` in its sizes.
+
 ## Limits
 
 - It can't fill in free text, such as a title.

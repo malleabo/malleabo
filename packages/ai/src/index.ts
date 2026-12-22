@@ -5,7 +5,7 @@
  * questions from the catalog and the current screen, the model picks answers, and code turns the answers
  * into ops. The model never writes anything, so it can't ask for a widget or a value that doesn't exist.
  */
-import { changesPage, listPages, propose, type PageInfo, type Catalog, type Node, type Op, type PropSpec, type Tree, type Value, type WidgetDef } from "@malleabo/core";
+import { changesPage, listPages, propose, type PageInfo, type Catalog, type Node, type Op, type PropSpec, type Size, type Tree, type Value, type WidgetDef } from "@malleabo/core";
 
 /* ---------- decision models ---------- */
 
@@ -259,7 +259,17 @@ function show(type: string, props: Record<string, Value>, { catalog, tree, place
   return [{ op: "insert", id, type, ...(Object.keys(props).length && { props }), ...(place === "start" && { after: "start" }) }];
 }
 
-function moveOps(move: Move, node: Node, { catalog, tree }: Request): Op[] {
+/** Words that are about size, even if the model hears "expand the orders tile" as wanting to see it. */
+const GROW = /\b(expand|enlarge|widen|stretch|grow|bigger|larger|wider|maximi[sz]e|blow up|full[- ]?(width|size|row|screen)|(whole|entire|full) (row|width))\b/i;
+const SHRINK = /\b(shrink|smaller|narrower|narrow|minimi[sz]e|collapse|compress)\b/i;
+/** A size they name outright, among those the widget has: "full width" is the largest, "half" is medium. */
+function sizeNamed(text: string, sizes: readonly Size[]): Size | undefined {
+  if (/\b(full|whole|entire|all the way|across|maximum|max|maximi[sz]e|(big|wide|large) as|biggest|largest|widest)\b/i.test(text)) return sizes.at(-1);
+  if (/\b(small|narrow|tiny) as|\b(smallest|narrowest|minimum|minimi[sz]e|quarter)\b/i.test(text)) return sizes[0];
+  return /\bhalf\b/i.test(text) && sizes.includes("m") ? "m" : undefined;
+}
+
+function moveOps(move: Move, node: Node, { catalog, tree, text }: Request): Op[] {
   if (move === "remove") return [{ op: "remove", id: node.id }];
   if (node.side && (move === "first" || move === "last")) {
     const side = move === "first" ? "top" : "bottom"; // a side widget has no place among the others
@@ -268,8 +278,8 @@ function moveOps(move: Move, node: Node, { catalog, tree }: Request): Op[] {
   const nodes = tree.nodes.filter((n) => !n.side);
   if (move === "first") return nodes[0]?.id === node.id ? [] : [{ op: "move", id: node.id, after: "start" }];
   if (move === "last") return nodes.at(-1)?.id === node.id ? [] : [{ op: "move", id: node.id }];
-  const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
-  return to ? [{ op: "resize", id: node.id, size: to }] : [];
+  const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizeNamed(text, sizes) ?? sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
+  return to && to !== node.size ? [{ op: "resize", id: node.id, size: to }] : [];
 }
 
 /** "it", "that one", but not "this week". */
@@ -330,7 +340,8 @@ function reorder(request: Request, answers: Record<string, Answer>, called: stri
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
 export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true })[]; missing: number; absent: number; offTopic: number; /** The kind of widget they clearly name. */ named?: string } {
   const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { intent, widget, target, screen } = answers;
-  const other = chance(intent, "other"), missing = chance(widget, "missing"), raw = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0);
+  const asking = /^(show|see|display|give|what|how|where|who|when|which)\b/i.test(request.text.trim()), resizing = asking ? undefined : GROW.test(request.text) ? "bigger" : SHRINK.test(request.text) ? "smaller" : undefined;
+  const shows = chance(intent, "show") * (resizing ? 0.1 : 1), other = chance(intent, "other"), missing = chance(widget, "missing"), raw = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0);
   // A sidebar draws votes from requests that never mention it. Those go to the other widgets.
   const unsaid = Object.entries(catalog.widgets).filter(([type, def]) => def.sides && !NAV.test(request.text) && !` ${plainly(request.text)} `.includes(` ${plainly(titled(type, def))} `)).map(([type]) => type), drawn = 0.9 * unsaid.reduce((s, type) => s + raw(type), 0);
   const likely = (type: string) => (unsaid.includes(type) ? raw(type) * 0.1 : drawn < 0.9 ? raw(type) / (1 - drawn) : raw(type)), best = Math.max(0, ...Object.keys(catalog.widgets).map(likely));
@@ -346,11 +357,11 @@ export function readings(request: Request & { /** The page that "it" means, in "
   const clear = page.filter(({ v }) => v >= 0.6), also = clear.flatMap(setting);
   /** "put reviews first" may sound like the order of pages. If it names no page or menu, it is about the widgets here. */
   const stray = names.length || called !== undefined || NAV.test(request.text) ? 0 : chance(intent, "order");
-  const wants = (move: Move) => chance(intent, move) + (move === "first" || move === "last" ? stray * chance(answers.spot, move) : 0);
+  const wants = (move: Move) => chance(intent, move) + (move === resizing ? chance(intent, "show") - shows : 0) + (move === "first" || move === "last" ? stray * chance(answers.spot, move) : 0);
   let unlisted = 0;
 
   for (const [type, def] of Object.entries(catalog.widgets)) {
-    let p = (chance(intent, "show") + lent) * likely(type);
+    let p = (shows + lent) * likely(type);
     if (p < 0.02) continue;
     const said = values(type, def, answers);
     if (!said) { unlisted += p; continue; }
@@ -364,7 +375,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
   for (const { o, about } of shown) if (about) o.p = shown.reduce((s, x) => s + (x.about === about ? x.p : 0), 0) - shown.filter((x) => x.about === about && x.p > (shown.find((y) => y.o === o)?.p ?? 0)).length * 1e-6;
   const sets = (some: typeof page, v: number) => {
     // "the last 90 days" may sound like showing something. If no widget fits, it is about the page.
-    const p = v * (chance(intent, "screen") + chance(intent, "show") * (1 - best));
+    const p = v * (chance(intent, "screen") + shows * (1 - best));
     if (p >= 0.02) options.push({ label: some.map((s) => `Set ${words(s.name)} to ${words(String(s.value))}`).join(". "), ops: some.flatMap(setting), p });
   };
   if (clear.length) sets(clear, Math.min(...clear.map(({ v }) => v))); // "dark, last 90 days" sets both
@@ -389,16 +400,20 @@ export function readings(request: Request & { /** The page that "it" means, in "
     // "unpaid orders at the top" is a move and a filter. With two widgets of a kind, the value says which one, so leave it.
     const sole = chance(target, node.id) >= 0.5 && likely(node.type) >= 0.5 && tree.nodes.filter((n) => n.type === node.type).length === 1 ? values(node.type, def, answers)?.props : undefined;
     const filter = Object.entries(sole ?? {}).filter(([k, v]) => v !== "all" && node.props[k] !== v);
+    const sized = sizeNamed(request.text, def.sizes) !== undefined;
     for (const move of Object.keys(MOVES) as Move[]) {
+      if (sized && move === "smaller") continue; // "half width" ends up the same, bigger or smaller
       // "I don't need the orders tab" and "stock at the top of the sidebar" are about the pill, not the whole sidebar.
-      const p = wants(move) * on * ((move === "remove" || move === "first" || move === "last") && node.side && called !== undefined ? 0.1 : 1), sets = move === "remove" ? [] : filter;
+      const p = (wants(move) + (sized && move === "bigger" ? wants("smaller") : 0)) * on * ((move === "remove" || move === "first" || move === "last") && node.side && called !== undefined ? 0.1 : 1), sets = move === "remove" ? [] : filter;
       if (p < 0.02) continue;
       const ops: Op[] = [...sets.map(([prop, value]) => ({ op: "set" as const, id: node.id, prop, value })), ...moveOps(move, node, request), ...(move === "remove" ? [] : also)];
-      options.push({ label: `${MOVES[move][1]} ${name(node.type, { ...node.props, ...Object.fromEntries(sets) }, def)}`, ops, p, type: node.type, target: node.id });
+      // "half the row" can make a small one bigger, whichever way the model heard it.
+      const resize = ops.find((op) => op.op === "resize"), done = resize ? ("sml".indexOf(resize.size) > "sml".indexOf(node.size) ? "bigger" : "smaller") : move;
+      options.push({ label: `${MOVES[done][1]} ${name(node.type, { ...node.props, ...Object.fromEntries(sets) }, def)}`, ops, p, type: node.type, target: node.id });
     }
     // "make it a bar chart" sets a value on the widget they point at.
     if (that.includes(node)) {
-      const p = chance(intent, "show") * chance(target, "(that)"), said = p >= 0.02 ? values(node.type, def, answers) : null;
+      const p = shows * chance(target, "(that)"), said = p >= 0.02 ? values(node.type, def, answers) : null;
       if (said && Object.keys(said.props).length) options.push({ label: `Change ${name(node.type, { ...node.props, ...said.props }, def, true)}`, ops: Object.entries(said.props).filter(([k, v]) => node.props[k] !== v).map(([prop, value]) => ({ op: "set", id: node.id, prop, value })), p: p * said.p, type: node.type, target: node.id, props: said.props });
     }
   }
@@ -435,11 +450,11 @@ export function readings(request: Request & { /** The page that "it" means, in "
       const there = tree.nodes.find((n) => n.type === type), [add] = there ? [] : show(type, {}, request, target);
       options.push({ label: `Move ${titled(type, def)} to the ${side}`, ops: there ? (there.side === side ? [] : [{ op: "dock", id: there.id, side }]) : add?.op === "insert" ? [{ ...add, side }] : [], p, type });
     }
-  const named = Math.max(0, ...page.map(({ v }) => v)), moved = (["first", "last", "bigger", "smaller"] as const).reduce((s, m) => s + chance(intent, m), 0);
+  const named = Math.max(0, ...page.map(({ v }) => v)), moved = (["first", "last", "bigger", "smaller"] as const).reduce((s, m) => s + wants(m), 0);
   return {
     options: options.sort((a, b) => b.p - a.p),
     ...(best >= 0.5 && { named: Object.keys(catalog.widgets).find((type) => likely(type) === best)! }),
-    missing: (chance(intent, "show") + lent) * missing * (1 - named) + moved * away * missing + unlisted + (["go", "pin", "unpin"] as const).reduce((s, m) => s + chance(intent, m), 0) * noPage * (1 - fits),
+    missing: (shows + lent) * missing * (1 - named) + moved * away * missing + unlisted + (["go", "pin", "unpin"] as const).reduce((s, m) => s + chance(intent, m), 0) * noPage * (1 - fits),
     absent: chance(intent, "remove") * away,
     offTopic: other - lentOther,
   };

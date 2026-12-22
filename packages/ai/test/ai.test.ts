@@ -342,6 +342,21 @@ it("adds or removes several pills at once", async () => {
   expect(await ask("add orders to my sidebar and remove stock from it", { intent: "pin", page: "orders" }, ["stock"], parts)).toMatchObject({ ops: [{ op: "pin", page: "orders" }, { op: "unpin", page: "stock" }] });
 });
 
+it("knows words about size, and jumps to a size they name", async () => {
+  const sized = defineCatalog({ version: 1, widgets: { Trend: { ...catalog.widgets.Trend, sizes: ["s", "m", "l"] }, Orders: catalog.widgets.Orders } });
+  const at = (size: "s" | "m" | "l") => ({ catalog: sized, tree: { density: "comfortable" as const, nodes: [{ id: "t", type: "Trend", size, props: { metric: "orders", style: "line" } }, { id: "o", type: "Orders", size: "m" as const, props: { status: "all", limit: 5 } }] } });
+  const to = async (text: string, from: "s" | "m" | "l", intent: string) => { const out = await run(text, { intent, target: "t", widget: "Trend: orders" }, at(from)); return out.kind === "do" ? [out.label.split(":")[0], ...out.ops] : out.kind; };
+  const sizes = (s: string, label: string) => [label, { op: "resize", id: "t", size: s }];
+  expect(await to("expand the orders tile", "s", "show")).toEqual(sizes("m", "Make bigger")); // the model heard "show"
+  expect(await to("orders per day full width", "s", "bigger")).toEqual(sizes("l", "Make bigger"));
+  expect(await to("orders per day half the row", "s", "smaller")).toEqual(sizes("m", "Make bigger")); // the size they name wins
+  expect(await run("orders half width", { intent: { bigger: 0.3, smaller: 0.3 }, target: "t", widget: "Trend: orders" }, at("s"))).toMatchObject({ kind: "do", ops: [{ op: "resize", size: "m" }] });
+  expect(await to("shrink the orders tile", "l", "show")).toEqual(sizes("m", "Make smaller"));
+  expect(await to("orders tile as small as possible", "l", "smaller")).toEqual(sizes("s", "Make smaller"));
+  expect(await to("orders full width", "l", "bigger")).toBe("same");
+  expect(await to("show the full orders trend", "s", "show")).toBe("same"); // asks to see it
+});
+
 it("the sidebar only counts as the widget they mean if they mention it", async () => {
   const c = openPage(paged, "extra"), at = { catalog: c, tree: resolve(c, []).tree }, widget = { Menu: 0.45, Orders: 0.4 };
   expect(await run("orders first", { intent: "first", widget, target: "menu" }, at)).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "Orders", after: "start" }] });
