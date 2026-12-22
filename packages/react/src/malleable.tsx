@@ -1,7 +1,8 @@
 import type { ComponentType } from "react";
-import { defineCatalog, propose, type Catalog, type Migration, type Size, type Value, type WidgetDef } from "@malleabo/core";
+import { defineCatalog, propose, type Catalog, type Migration, type Setting, type Size, type Value, type WidgetDef } from "@malleabo/core";
 
-type Spec<T> = T extends number ? readonly T[] | { min: number; max: number } : T extends string ? readonly T[] | { maxLength: number } : readonly T[];
+// The brackets keep a union such as "paid" | "overdue" together, so a list may hold all of its values.
+type Spec<T> = [T] extends [number] ? readonly T[] | { min: number; max: number } : [T] extends [string] ? readonly T[] | { maxLength: number } : readonly T[];
 type Editable<P> = { [K in keyof P]?: Spec<NonNullable<P[K]>> };
 
 export interface MalleableOptions<P> {
@@ -13,6 +14,8 @@ export interface MalleableOptions<P> {
   /** Props a user may change, and the values allowed. */
   props?: Editable<P>;
   defaults?: Partial<P>;
+  /** What the values mean, such as { metric: { aov: "Average order value" } }. The AI only sees those the user may have. */
+  meanings?: { [K in keyof P]?: Record<string, string> };
   /** Props only your app supplies, through <Surface app={...}>. Users and the AI never see them. */
   fixed?: readonly (keyof P & string)[];
 }
@@ -21,20 +24,22 @@ export type Malleable<P> = ComponentType<P> & { malleable: WidgetDef & { fixed: 
 
 /** Marks an existing component as something users can place and adjust. The component itself doesn't change. */
 export function malleable<P extends object>(Widget: ComponentType<P>, options: MalleableOptions<P>): Malleable<P> {
-  const { name, about, sizes, props = {}, fixed = [] } = options;
+  const { name, about, sizes, props = {}, fixed = [], meanings } = options;
   const both = fixed.find((name) => Object.hasOwn(props, name));
   if (both) throw new Error(`${both} can't be both fixed and editable`);
   const defaults: Record<string, Value> = {};
   for (const [name, spec] of Object.entries(props) as [string, any][])
     defaults[name] = (options.defaults as Record<string, Value> | undefined)?.[name] ?? (Array.isArray(spec) ? spec[0] : "min" in spec ? spec.min : "");
   const Wrapped = (p: P) => <Widget {...p} />;
-  return Object.assign(Wrapped, { malleable: { ...(name && { name }), about, sizes, props: props as WidgetDef["props"], defaults, fixed } });
+  return Object.assign(Wrapped, { malleable: { ...(name && { name }), about, sizes, props: props as WidgetDef["props"], defaults, fixed, ...(meanings && { meanings: meanings as WidgetDef["meanings"] }) } });
 }
 
 export interface AppOptions {
   version: number;
   /** Your current screen, in order. This is what a user sees before they change anything. */
   base?: readonly { id: string; type: string; size?: Size; props?: Record<string, Value> }[];
+  /** Choices for the whole page, such as a theme. Read the current ones from `ui.tree.settings`. */
+  settings?: Record<string, Setting>;
   migrations?: readonly Migration[];
   maxWidgets?: number;
 }

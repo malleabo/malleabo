@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "build": "tsc -b",
+    "check": "tsc -p packages/react/test",
     "test": "vitest run"
   },
   "devDependencies": {

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { defineAccess, defineCatalog, propose, restrict, type Catalog, type Tree } from "@malleabo/core";
-import { clef, createAskHandler, httpAsk, interpret, questions, readAnswers, type Answer, type Decider, type Question } from "../src/index.js";
+import { clef, createAskHandler, httpAsk, interpret, matchWords, questions, readAnswers, type Answer, type Decider, type Question } from "../src/index.js";
 
 const catalog = defineCatalog({
   version: 3,
@@ -68,11 +68,69 @@ it("moves, resizes and removes what is on the screen", async () => {
 it("\"that\" means the last thing touched", async () => {
   expect(await run("drop that", { intent: "remove", target: "(that)" }, { last: ["revs"] })).toMatchObject({ ops: [{ op: "remove", id: "revs" }] });
   expect(await run("make it bars", { intent: "show", target: "(that)", "Trend.style": "bar" }, { last: ["revs"] })).toMatchObject({ kind: "do", ops: [{ op: "set", id: "revs", prop: "style", value: "bar" }] });
-  expect((await run("drop that", { intent: "remove", target: "(that)" })).kind).toBe("cant"); // nothing was touched, so it won't guess
-  expect((await run("drop that", { intent: "remove", target: "(that)" }, { last: ["gone"] })).kind).toBe("cant");
+  // Nothing was touched, so it asks which one.
+  for (const last of [[], ["gone"]])
+    expect(await run("drop that", { intent: "remove", target: "(that)" }, { last })).toMatchObject({ kind: "ask", options: [{ ops: [{ op: "remove", id: "rev" }] }, { ops: [{ id: "revs" }] }, { ops: [{ id: "orders" }] }] });
+});
+
+it("putting something first that isn't on the screen adds it there", async () => {
+  const picks = { intent: "first", widget: "Orders: unpaid" }, empty: Tree = { density: "comfortable", nodes: [] };
+  const added = { kind: "do", label: "Show orders, unpaid at the top", ops: [{ op: "insert", type: "Orders", props: { status: "unpaid" }, after: "start" }] };
+  expect(await run("unpaid orders first", picks, { tree: empty })).toMatchObject(added);
+  expect(await run("unpaid orders first", picks, { tree: { ...tree, nodes: tree.nodes.slice(0, 2) } })).toMatchObject(added);
+  expect(await run("big trend", { intent: "bigger", widget: "Trend: visits" }, { tree: empty })).toMatchObject({ ops: [{ op: "insert", type: "Trend", size: "l" }] });
+  const top = { text: "stock", catalog, tree, place: "start" as const };
+  expect(await interpret(top, scripted({ stock: { intent: "show", widget: "LowStock" } }).decide)).toMatchObject({ ops: [{ op: "insert", id: "low-stock", after: "start" }] });
+  expect(await interpret(top, scripted({ stock: { intent: "last", widget: "LowStock" } }).decide)).toMatchObject({ ops: [{ op: "insert", id: "low-stock" }] });
+  expect(await run("hide stock", { intent: "remove", widget: "LowStock" })).toEqual({ kind: "cant", reason: "absent" });
+  expect(await run("payroll first", { intent: "first" }, { tree: empty })).toEqual({ kind: "cant", reason: "missing" });
+});
+
+it("moves and filters in one go", async () => {
+  expect(await run("unpaid orders at the top", { intent: "first", target: "orders", widget: "Orders: unpaid" })).toMatchObject({ kind: "do", ops: [{ op: "set", id: "orders", prop: "status", value: "unpaid" }, { op: "move", id: "orders", after: "start" }] });
+  expect(await run("orders at the top", { intent: "first", target: "orders", widget: "Orders" })).toMatchObject({ ops: [{ op: "move", id: "orders", after: "start" }] });
+  expect(await run("hide unpaid orders", { intent: "remove", target: "orders", widget: "Orders: unpaid" })).toMatchObject({ ops: [{ op: "remove", id: "orders" }] });
+});
+
+it("asks which one when two widgets fit about as well", async () => {
+  expect(await run("remove revenue", { intent: "remove", target: { rev: 0.5, revs: 0.45 } })).toMatchObject({ kind: "ask", options: [{ ops: [{ id: "rev" }] }, { ops: [{ id: "revs" }] }] });
+  expect(await run("remove revenue", { intent: "remove", target: { rev: 0.7, revs: 0.25 } })).toMatchObject({ kind: "do", ops: [{ id: "rev" }] });
+  // Both fit, but it isn't clear that they meant both.
+  expect(await run("remove revenue", { intent: "remove", target: { rev: 0.5, revs: 0.45 }, rev: 0.9, revs: 0.9 })).toMatchObject({ kind: "ask", options: [{ ops: [{ id: "rev" }, { id: "revs" }] }, { ops: [{ id: "rev" }] }, { ops: [{ id: "revs" }] }] });
+});
+
+it("sets things for the whole page, alone or along with a widget", async () => {
+  const themed = defineCatalog({ ...catalog, settings: { theme: { about: "color theme", values: ["light", "dark"] }, period: { about: "period", values: ["7 days", "90 days"] } } });
+  const at = { catalog: themed, tree: { ...tree, settings: { theme: "light", period: "7 days" } } };
+  expect(await run("x", { intent: "screen", screen: "other", "page:theme": "dark" }, at)).toMatchObject({ kind: "do", label: "Set theme to dark", ops: [{ op: "setting", name: "theme", value: "dark" }] });
+  expect(await run("x", { intent: "screen", screen: "other", "page:theme": "dark", "page:period": "90 days" }, at)).toMatchObject({ kind: "do", ops: [{ name: "theme" }, { name: "period" }] });
+  expect(await run("dark and drop orders", { intent: { screen: 0.6, remove: 0.2 }, "page:theme": "dark" }, { ...at, script: { dark: { intent: "screen", "page:theme": "dark" }, "drop orders": { intent: "remove", target: "orders" } } })).toMatchObject({ kind: "do", ops: [{ name: "theme" }, { op: "remove", id: "orders" }] });
+  expect((await run("x", { intent: "screen", screen: "other", "page:theme": "light" }, at)).kind).toBe("same");
+  expect(await run("last 90 days", { intent: "show", "page:period": "90 days" }, at)).toMatchObject({ ops: [{ op: "setting", name: "period", value: "90 days" }] });
+  expect(await run("visits, 90 days", { intent: "show", widget: "Kpi: visits", "page:period": "90 days" }, at)).toMatchObject({ ops: [{ op: "insert", type: "Kpi" }, { op: "setting", name: "period", value: "90 days" }] });
+  expect(questions({ text: "x", catalog, tree }).screen).not.toMatchObject({ criteria: { other: expect.anything() } });
+});
+
+it("sends what a value means, but only for values the user may have", () => {
+  const told = defineCatalog({ ...catalog, widgets: { ...catalog.widgets, Kpi: { ...catalog.widgets.Kpi, meanings: { metric: { revenue: "Money coming in", visits: "People on the site" } } } } });
+  const sent = (c: Catalog) => JSON.stringify(questions({ text: "x", catalog: c, tree: { density: "comfortable", nodes: [] } }));
+  expect(sent(told)).toMatch(/Key number, revenue: Money coming in/);
+  const mine = restrict(told, { Kpi: { metric: ["visits"] } });
+  expect(sent(mine)).toMatch(/People on the site/);
+  expect(sent(mine) + JSON.stringify(mine)).not.toMatch(/revenue|Money/i);
+});
+
+it("the word matcher works without a model", async () => {
+  const ask = (text: string) => interpret({ text, catalog, tree }, matchWords);
+  expect(await ask("show low stock")).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock" }] });
+  expect(await ask("hide the orders")).toMatchObject({ kind: "do", ops: [{ op: "remove", id: "orders" }] });
+  expect(await ask("show low stock and hide the orders")).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock" }, { op: "remove", id: "orders" }] });
+  expect(await ask("make it compact")).toMatchObject({ ops: [{ op: "density", value: "compact" }] });
+  expect((await ask("sing me a song")).kind).toBe("cant");
 });
 
 it("changes the whole screen", async () => {
+  expect(await run("x", { intent: "smaller", screen: "compact", target: "(that)" })).toMatchObject({ kind: "do", ops: [{ op: "density", value: "compact" }] });
   expect(await run("x", { intent: "screen", screen: "compact" })).toMatchObject({ ops: [{ op: "density", value: "compact" }] });
   expect(await run("x", { intent: "screen", screen: "undo" })).toMatchObject({ kind: "do", undo: true, ops: [] });
   const wiped = await run("x", { intent: "screen", screen: "clear" });

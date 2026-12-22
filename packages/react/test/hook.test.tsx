@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { browserStore, defineCatalog, memoryStore, StaleError, type DeltaStore, type Grants, type Key, type Op } from "@malleabo/core";
 import type { Ask, Outcome } from "@malleabo/ai";
-import { useMalleabo, type MalleaboUI } from "../src/index.js";
+import { AskBar, useMalleabo, type MalleaboUI } from "../src/index.js";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -183,4 +183,66 @@ it("a save that finishes after the user changes doesn't show the old user's scre
   await act(async () => { gate.resolve(); await saving; });
   expect(ids()).toEqual([]);
   expect(await db.list({ app: "shop", user: "ana" })).toHaveLength(1);
+});
+
+const add = (id: string): Outcome => ({ kind: "do", label: `Show ${id}`, ops: insert(id), p: 0.9 });
+const sleep = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+let shownIn: HTMLElement;
+async function bar(ask: Ask, store = memoryStore()) {
+  function Live() {
+    ui = useMalleabo({ catalog, store, ask, app: "shop", user: "ana", pause: 10 });
+    return <AskBar ui={ui} />;
+  }
+  shownIn = document.createElement("div");
+  await act(async () => root.unmount());
+  root = createRoot(shownIn);
+  await act(async () => root.render(<Live />));
+  return store;
+}
+
+it("previews while typing, saves nothing until asked, and then doesn't ask the model again", async () => {
+  const ask = vi.fn<Ask>(async ({ text }) => add(text.split(" ").at(-1)!));
+  const store = await bar(ask);
+  act(() => ui.preview("show a"));
+  act(() => ui.preview("show ab"));
+  await sleep(30);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect([ids(), ui.previewing?.kind, ui.deltas.length]).toEqual([["ab"], "do", 0]);
+  expect(shownIn.textContent).toMatch(/Preview: Show ab\. Press Enter/);
+  act(() => ui.preview(""));
+  expect(ids()).toEqual([]);
+  act(() => ui.preview("show ab"));
+  await sleep(30);
+  await act(async () => void (await ui.ask("show ab")));
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect([ids(), ui.previewing, (await store.list({ app: "shop", user: "ana" })).length]).toEqual([["ab"], null, 1]);
+  await act(async () => void (await ui.ask("show ab").catch(() => {})));
+  expect(ask).toHaveBeenCalledTimes(2); // the screen has changed, so the old answer no longer counts
+});
+
+it("an answer that comes late doesn't replace the preview of what was typed since", async () => {
+  const slow = Promise.withResolvers<Outcome>();
+  await bar(async ({ text }) => (text === "show old" ? slow.promise : add("new")));
+  act(() => ui.preview("show old"));
+  await sleep(30);
+  act(() => ui.preview("show new"));
+  await sleep(30);
+  await act(async () => slow.resolve(add("old")));
+  expect(ids()).toEqual(["new"]);
+});
+
+it("the ask bar offers guesses, does the one picked, and shows what went wrong", async () => {
+  let outcome: Outcome | Error = { kind: "ask", options: [{ label: "Show a", ops: insert("a"), p: 0.3 }] };
+  await bar(async () => { if (outcome instanceof Error) throw outcome; return outcome; });
+  const submit = async (text: string) => {
+    const input = shownIn.querySelector("input")!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => void shownIn.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  };
+  await submit("hmm a?");
+  await act(async () => shownIn.querySelector<HTMLButtonElement>("[data-ask-options] button")!.click());
+  expect([ids(), ui.deltas[0]!.why]).toEqual([["a"], "hmm a?"]);
+  outcome = new Error("You've reached the limit for now.");
+  await submit("more");
+  expect(shownIn.querySelector("[role=status]")!.textContent).toBe("You've reached the limit for now.");
 });

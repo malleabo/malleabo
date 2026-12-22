@@ -35,8 +35,11 @@ export type Outcome =
   | { kind: "ask"; options: Suggestion[] }
   /** The screen is already like that. */
   | { kind: "same"; label: string }
-  /** `missing`: this app, or this user's part of it, doesn't have that. `off-topic`: not something a screen can do. */
-  | { kind: "cant"; reason: "missing" | "off-topic" };
+  /**
+   * `missing`: this app, or this user's part of it, doesn't have that. `absent`: they want something gone or
+   * changed that isn't on their screen. `off-topic`: not something a screen can do.
+   */
+  | { kind: "cant"; reason: "missing" | "absent" | "off-topic" };
 
 export interface Request {
   text: string;
@@ -47,6 +50,8 @@ export interface Request {
   last?: readonly string[];
   /** What the app is, in a few words. */
   about?: string;
+  /** Where a new widget goes when they don't say. Defaults to "end". */
+  place?: "start" | "end";
 }
 
 /** How sure to be before acting, and before offering a guess. Measured with Clef; check them for another model. */
@@ -73,6 +78,7 @@ const MOVES = {
 type Move = keyof typeof MOVES;
 
 export { clef, clefApi, gemini, jev, readAnswers, type Clef } from "./models.js";
+export { matchWords } from "./words.js";
 
 const titled = (type: string, def: WidgetDef) => def.name ?? words(type);
 const words = (name: string) => name.replace(/(?<=[a-z0-9])(?=[A-Z])/g, " ").replace(/[_-]/g, " ").toLowerCase();
@@ -82,6 +88,9 @@ const choosable = (def: WidgetDef) => Object.entries(def.props).filter(([, spec]
 
 const NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, dozen: 12, fifteen: 15, twenty: 20, thirty: 30, fifty: 50, hundred: 100 };
 const numbers = (text: string) => [...text.toLowerCase().matchAll(/\d+|[a-z]+/g)].map(([t]) => (/^\d/.test(t) ? Number(t) : NUMBERS[t])).filter((n) => n !== undefined);
+
+/** What the app says a value means, if it says. */
+const meaning = (def: WidgetDef, prop: string, value: Value) => def.meanings?.[prop]?.[String(value)];
 
 /** A widget on the screen, as the model and the user know it. */
 function describe(node: Node, catalog: Catalog): string {
@@ -104,13 +113,14 @@ function variants(type: string, def: WidgetDef): { key: string; prop?: string; v
   const first = choosable(def).find((x): x is [string, readonly Value[]] => !range(x[1]) && typeof x[1][0] === "string");
   if (!first) return [base];
   const [prop, spec] = first;
-  return [base, ...spec.map((value) => ({ key: `${type}: ${value}`, prop, value, text: `${titled(type, def)}, ${words(prop)} ${words(String(value))}. ${def.about}` }))];
+  return [base, ...spec.map((value) => ({ key: `${type}: ${value}`, prop, value, text: `${titled(type, def)}, ${meaning(def, prop, value) ? `${words(String(value))}: ${meaning(def, prop, value)}` : `${words(prop)} ${words(String(value))}. ${def.about}`}` }))];
 }
 
 /* ---------- questions ---------- */
 
 /** Every question about one request. All are answered together, in one call. */
 export function questions({ text, catalog, tree }: Request): Record<string, Question> {
+  const settings = Object.entries(catalog.settings ?? {});
   const widgets = Object.entries(catalog.widgets), out: Record<string, Question> = {
     intent: {
       type: "choice",
@@ -118,12 +128,12 @@ export function questions({ text, catalog, tree }: Request): Record<string, Ques
       criteria: {
         show: "Show something, or change what a widget shows: which items, which period, how many, what kind of chart. Any topic, question, worry or problem that a widget would inform them about counts",
         ...Object.fromEntries(Object.entries(MOVES).map(([k, [meaning]]) => [k, meaning])),
-        screen: "Change the screen as a whole: tighter, roomier, undo, or wipe everything",
+        screen: `Change the screen as a whole: tighter, roomier, undo, or wipe everything${settings.map(([, s]) => `. Or its ${s.about}: ${s.values.map((v) => words(String(v))).join(", ")}`).join("")}`,
         other: "Nothing. They want advice, a reason why, a prediction, a file, small talk, or a job done in the business, such as sending, paying, booking or cancelling",
       },
     },
     several: { type: "noul", instructions: "Does the user ask for two or more separate things, or name two or more widgets?" },
-    screen: { type: "choice", instructions: "If they want to change the screen as a whole, how?", criteria: Object.fromEntries(Object.entries(SCREEN).map(([k, [meaning]]) => [k, meaning])) },
+    screen: { type: "choice", instructions: "If they want to change the screen as a whole, how?", criteria: { ...Object.fromEntries(Object.entries(SCREEN).map(([k, [meaning]]) => [k, meaning])), ...(settings.length && { other: `Something else, such as its ${settings.map(([, s]) => s.about).join(" or ")}` }) } },
     widget: {
       type: "choice",
       instructions: "Which of these shows what the user is talking about? Go by what they need to know, not by matching words.",
@@ -140,6 +150,12 @@ export function questions({ text, catalog, tree }: Request): Record<string, Ques
         "(absent)": "Something that isn't on the screen",
       },
     };
+  for (const [name, { about, values }] of settings)
+    out[`page:${name}`] = {
+      type: "choice",
+      instructions: `Which ${about} do they ask for?`,
+      criteria: { ...Object.fromEntries(values.map((v) => [String(v), words(String(v))])), "(unsaid)": `They don't mention the ${about}` },
+    };
   const found = numbers(text);
   for (const [type, def] of widgets) {
     const listed = variants(type, def)[1]?.prop;
@@ -151,7 +167,7 @@ export function questions({ text, catalog, tree }: Request): Record<string, Ques
         type: "choice",
         instructions: `For the ${titled(type, def)}, which ${words(prop)} do they ask for?`,
         criteria: {
-          ...Object.fromEntries(values.map((v) => [String(v), words(String(v))])),
+          ...Object.fromEntries(values.map((v) => [String(v), meaning(def, prop, v) ?? words(String(v))])),
           "(unsaid)": `They don't say which ${words(prop)}`,
           ...(!range(spec) && typeof spec[0] === "string" && { "(other)": `They ask for a ${words(prop)} that isn't in this list` }),
         },
@@ -162,6 +178,9 @@ export function questions({ text, catalog, tree }: Request): Record<string, Ques
 }
 
 /* ---------- answers ---------- */
+
+/** How close a second widget has to come before it's a question of which one they mean. */
+const TIE = 0.75;
 
 /** How much "(absent)" counts against a widget that is there. */
 const ABSENT = 0.7;
@@ -191,14 +210,14 @@ function values(type: string, def: WidgetDef, answers: Record<string, Answer>): 
 }
 
 /** Adds a widget with these values, or changes the one that is there. */
-function show(type: string, props: Record<string, Value>, { catalog, tree }: Request, target: Answer | undefined): Op[] {
+function show(type: string, props: Record<string, Value>, { catalog, tree, place }: Request, target: Answer | undefined): Op[] {
   const def = catalog.widgets[type]!, subject = Object.keys(props).filter((p) => typeof props[p] === "string");
   const same = tree.nodes.filter((n) => n.type === type), there = same.find((n) => subject.every((p) => n.props[p] === props[p])) ?? same.find((n) => chance(target, n.id) >= 0.6);
   if (there) return Object.entries(props).filter(([p, v]) => there.props[p] !== v).map(([prop, value]) => ({ op: "set", id: there.id, prop, value }));
   const stem = [type, ...subject.map((p) => String(props[p]))].map(words).join(" ").replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 26) || "widget";
   let id = stem;
   for (let n = 2; id === "start" || tree.nodes.some((x) => x.id === id); n++) id = `${stem}-${n}`;
-  return [{ op: "insert", id, type, ...(Object.keys(props).length && { props }) }];
+  return [{ op: "insert", id, type, ...(Object.keys(props).length && { props }), ...(place === "start" && { after: "start" }) }];
 }
 
 function moveOps(move: Move, node: Node, { catalog, tree }: Request): Op[] {
@@ -210,11 +229,16 @@ function moveOps(move: Move, node: Node, { catalog, tree }: Request): Op[] {
 }
 
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
-export function readings(request: Request, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value> })[]; missing: number; offTopic: number } {
+export function readings(request: Request, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value> })[]; missing: number; absent: number; offTopic: number } {
   const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { intent, widget, target, screen } = answers;
   const other = chance(intent, "other"), missing = chance(widget, "missing"), likely = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0), best = Math.max(0, ...Object.keys(catalog.widgets).map(likely));
   // "whats failing" may not sound like a request, but a widget that clearly answers it says that it is one.
   const lent = other < 0.7 ? other * Math.max(0, best - 0.5) * 2 : 0;
+  // The page settings they name, and how sure that is.
+  const page = Object.entries(catalog.settings ?? {}).flatMap(([name, { values }]) => values.map((value) => ({ name, value, v: chance(answers[`page:${name}`], String(value)) }))).filter(({ v }) => v >= 0.02);
+  const setting = ({ name, value }: (typeof page)[number]): Op[] => (tree.settings?.[name] === value ? [] : [{ op: "setting", name, value }]);
+  /** Settings named along with something else, as in "sales for the last 90 days". */
+  const clear = page.filter(({ v }) => v >= 0.6), also = clear.flatMap(setting);
   let unlisted = 0;
 
   for (const [type, def] of Object.entries(catalog.widgets)) {
@@ -224,19 +248,40 @@ export function readings(request: Request, answers: Record<string, Answer>): { o
     if (!said) { unlisted += p; continue; }
     // If just this is on the screen already, "what they mean isn't on the screen" speaks against it.
     if (tree.nodes.some((n) => n.type === type && Object.entries(said.props).every(([k, v]) => typeof v !== "string" || n.props[k] === v))) p *= 1 - ABSENT * chance(target, "(absent)");
-    options.push({ label: `Show ${name(type, said.props, def)}`, ops: show(type, said.props, request, target), p: p * said.p, type, props: said.props });
+    options.push({ label: `Show ${name(type, said.props, def)}`, ops: [...show(type, said.props, request, target), ...also], p: p * said.p, type, props: said.props });
   }
   // A number and a chart of the same thing are one answer, not a tie. The likelier one speaks for both.
   const subject = (o: (typeof options)[number]) => { const v = variants(o.type!, catalog.widgets[o.type!]!)[1]; return v?.prop && o.props?.[v.prop] !== undefined ? `${v.prop}=${o.props[v.prop]}` : undefined; };
   const shown = options.map((o) => ({ o, about: subject(o), p: o.p }));
   for (const { o, about } of shown) if (about) o.p = shown.reduce((s, x) => s + (x.about === about ? x.p : 0), 0) - shown.filter((x) => x.about === about && x.p > (shown.find((y) => y.o === o)?.p ?? 0)).length * 1e-6;
+  const sets = (some: typeof page, v: number) => {
+    // "the last 90 days" may sound like showing something. If no widget fits, it is about the page.
+    const p = v * (chance(intent, "screen") + chance(intent, "show") * (1 - best));
+    if (p >= 0.02) options.push({ label: some.map((s) => `Set ${words(s.name)} to ${words(String(s.value))}`).join(". "), ops: some.flatMap(setting), p });
+  };
+  if (clear.length) sets(clear, Math.min(...clear.map(({ v }) => v))); // "dark, last 90 days" sets both
+  for (const s of page) if (!clear.includes(s)) sets([s], s.v);
+  // "put products first", with no products on the screen: add them there.
+  const away = tree.nodes.length ? chance(target, "(absent)") : 1;
+  for (const [type, def] of Object.entries(catalog.widgets))
+    for (const [move, where] of [["first", "at the top"], ["last", "at the bottom"], ["bigger", "large"], ["smaller", "small"]] as const) {
+      const p = chance(intent, move) * away * likely(type), said = p >= 0.02 ? values(type, def, answers) : null, [add] = said ? show(type, said.props, { ...request, place: move === "last" ? "end" : request.place }, target) : [];
+      if (!said || add?.op !== "insert") continue;
+      const size = move === "bigger" ? def.sizes.at(-1) : move === "smaller" ? def.sizes[0] : undefined;
+      options.push({ label: `Show ${name(type, said.props, def)} ${where}`, ops: [{ ...add, ...(move === "first" && { after: "start" }), ...(size && { size }) }, ...also], p: p * said.p, type, props: said.props });
+    }
   // "that one": the last thing touched, or the only thing there is.
   const pointed = tree.nodes.filter((n) => last.includes(n.id)), that = pointed.length ? pointed : tree.nodes.length === 1 ? tree.nodes : [];
   for (const node of tree.nodes) {
     const on = chance(target, node.id) + (that.includes(node) ? chance(target, "(that)") : 0), def = catalog.widgets[node.type]!;
+    // "unpaid orders at the top" is a move and a filter. With two widgets of a kind, the value says which one, so leave it.
+    const sole = chance(target, node.id) >= 0.5 && likely(node.type) >= 0.5 && tree.nodes.filter((n) => n.type === node.type).length === 1 ? values(node.type, def, answers)?.props : undefined;
+    const filter = Object.entries(sole ?? {}).filter(([k, v]) => v !== "all" && node.props[k] !== v);
     for (const move of Object.keys(MOVES) as Move[]) {
-      const p = chance(intent, move) * on;
-      if (p >= 0.02) options.push({ label: `${MOVES[move][1]} ${name(node.type, node.props, def)}`, ops: moveOps(move, node, request), p, type: node.type, target: node.id });
+      const p = chance(intent, move) * on, sets = move === "remove" ? [] : filter;
+      if (p < 0.02) continue;
+      const ops: Op[] = [...sets.map(([prop, value]) => ({ op: "set" as const, id: node.id, prop, value })), ...moveOps(move, node, request), ...(move === "remove" ? [] : also)];
+      options.push({ label: `${MOVES[move][1]} ${name(node.type, { ...node.props, ...Object.fromEntries(sets) }, def)}`, ops, p, type: node.type, target: node.id });
     }
     // "make it a bar chart" sets a value on the widget they point at.
     if (that.includes(node)) {
@@ -245,12 +290,20 @@ export function readings(request: Request, answers: Record<string, Answer>): { o
     }
   }
   for (const [k, [, label]] of Object.entries(SCREEN) as [Screen, readonly [string, string]][]) {
-    const p = chance(intent, "screen") * chance(screen, k);
+    // "make it compact" sounds like making one thing smaller. If it isn't about any one thing, it is about the screen.
+    const loose = k === "compact" ? chance(intent, "smaller") * (away + (that.length ? 0 : chance(target, "(that)"))) : 0;
+    const p = (chance(intent, "screen") + loose) * chance(screen, k);
     if (p < 0.02) continue;
     const ops: Op[] = k === "undo" ? [] : k === "clear" ? tree.nodes.map((n) => ({ op: "remove", id: n.id })) : [{ op: "density", value: k === "compact" ? "compact" : "comfortable" }];
     options.push({ label, ops, p, ...(k === "undo" && { undo: true as const }) });
   }
-  return { options: options.sort((a, b) => b.p - a.p), missing: (chance(intent, "show") + lent) * missing + (Object.keys(MOVES) as Move[]).reduce((s, m) => s + chance(intent, m), 0) * chance(target, "(absent)") + unlisted, offTopic: other - lent };
+  const named = Math.max(0, ...page.map(({ v }) => v)), moved = (["first", "last", "bigger", "smaller"] as const).reduce((s, m) => s + chance(intent, m), 0);
+  return {
+    options: options.sort((a, b) => b.p - a.p),
+    missing: (chance(intent, "show") + lent) * missing * (1 - named) + moved * away * missing + unlisted,
+    absent: chance(intent, "remove") * away,
+    offTopic: other - lent,
+  };
 }
 
 /** What the questions are about. */
@@ -263,23 +316,25 @@ export function describeState({ text, tree, catalog, about, last = [] }: Request
 const split = (text: string) => text.split(/\s*(?:[,;]|\band then\b|\bthen\b|\band\b|\bplus\b)\s*/i).filter((t) => /[a-z0-9]/i.test(t));
 
 function judge(request: Request, answers: Record<string, Answer>, limits: Limits): Outcome {
-  const { options, missing, offTopic } = readings(request, answers), [top] = options;
-  if (!top || top.p < limits.ask || Math.max(missing, offTopic) > top.p) return { kind: "cant", reason: offTopic > missing ? "off-topic" : "missing" };
+  const { options, missing, absent, offTopic } = readings(request, answers), [top] = options, not = Math.max(missing, absent, offTopic);
+  if (!top || top.p < limits.ask || not > top.p) return { kind: "cant", reason: not === absent && absent > 0 ? "absent" : not === offTopic && offTopic > 0 ? "off-topic" : "missing" };
   const plain = ({ label, ops, undo, p }: Suggestion): Suggestion => ({ label, ops, p, ...(undo && { undo }) });
   const guesses = options.filter((o) => (o.ops.length || o.undo) && o.p >= limits.ask).slice(0, 3).map(plain);
-  if (top.p < limits.act && guesses.length) return { kind: "ask", options: guesses };
+  // "remove the number", with two of them: whichever is likelier is still a coin toss.
+  const tie = options.some((o) => o.target && top.target && o.target !== top.target && o.p >= top.p * TIE);
+  if ((top.p < limits.act || (tie && guesses.length > 1)) && guesses.length) return { kind: "ask", options: guesses };
   return top.ops.length || top.undo ? { kind: "do", ...plain(top) } : { kind: "same", label: top.label };
 }
 
-/** "hide the sales charts": asks about every widget on the screen, yes or no, and moves all that fit. */
-async function each(request: Request, move: Move, p: number, decide: Decider): Promise<Suggestion | null> {
+/** "hide the sales charts": asks about every widget on the screen, yes or no, and finds all that fit. */
+async function each(request: Request, move: Move, p: number, decide: Decider): Promise<(Suggestion & { count: number }) | null> {
   const { tree, catalog } = request, ids = tree.nodes.map((n) => n.id);
   const answers = await decide(describeState(request), Object.fromEntries(tree.nodes.map((n) => [n.id, { type: "noul" as const, instructions: `Is this one of the widgets they mean? ${describe(n, catalog)}` }])));
   const meant = tree.nodes.filter((n) => { const a = answers[n.id]; return a?.type === "noul" && a.noul >= 0.6; });
   // Matching nearly everything means the question wasn't understood. Wiping the screen has its own request.
   if (!meant.length || meant.length === ids.length) return null;
   const ops = (move === "first" ? [...meant].reverse() : meant).flatMap((n) => moveOps(move, n, request));
-  return { label: `${MOVES[move][1]} ${meant.map((n) => name(n.type, n.props, catalog.widgets[n.type]!)).join("; ")}`, ops, p };
+  return { label: `${MOVES[move][1]} ${meant.map((n) => name(n.type, n.props, catalog.widgets[n.type]!)).join("; ")}`, ops, p, count: meant.length };
 }
 
 /** Works out what a request means for this user's screen. Nothing is changed or saved. */
@@ -287,7 +342,9 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
   const answers = await decide(describeState(request), questions(request)), several = answers.several?.type === "noul" ? answers.several.noul : 0;
   const whole = judge(request, answers, limits), parts = split(request.text);
 
-  if (several >= 0.5 && parts.length > 1 && parts.length <= 4) {
+  // Settings hardly count as "things", so "dark, and hide the visits" isn't always heard as two. Trying costs little.
+  const list = several >= 0.5 || (request.catalog.settings && chance(answers.intent, "screen") >= 0.3);
+  if (list && parts.length > 1 && parts.length <= 4) {
     const heard = await Promise.all(parts.map((text) => decide(describeState({ ...request, text }, request.text), questions({ ...request, text }))));
     const done: Suggestion[] = [], unsure: string[] = [];
     let { tree } = request;
@@ -304,7 +361,16 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
   const move = (Object.keys(MOVES) as Move[]).find((m) => chance(answers.intent, m) >= 0.5);
   if (move && request.tree.nodes.length > 1 && (several >= 0.5 || whole.kind === "ask")) {
     const all = await each(request, move, chance(answers.intent, move), decide);
-    if (all?.ops.length) return { kind: "do", ...all };
+    if (all?.ops.length) {
+      const { count, ...change } = all;
+      // They may have meant one or all of them, so offer both.
+      return count > 1 && several < 0.5 && whole.kind === "ask" ? { kind: "ask", options: [change, ...whole.options] } : { kind: "do", ...change };
+    }
+  }
+  // "make that bigger", with nothing to point at.
+  if (move && request.tree.nodes.length > 1 && whole.kind === "cant" && chance(answers.target, "(absent)") < 0.5) {
+    const p = chance(answers.intent, move), options = [...request.tree.nodes].sort((a, b) => chance(answers.target, b.id) - chance(answers.target, a.id)).map((n) => ({ label: `${MOVES[move][1]} ${name(n.type, n.props, request.catalog.widgets[n.type]!)}`, ops: moveOps(move, n, request), p })).filter((o) => o.ops.length).slice(0, 4);
+    if (options.length) return { kind: "ask", options };
   }
   return whole;
 }

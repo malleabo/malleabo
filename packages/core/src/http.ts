@@ -52,6 +52,8 @@ export function createHandler({ catalog, store, app, user, access }: HandlerOpti
       return json(400, { error: "That isn't a valid delta." });
     if (delta.base !== catalog.version) return json(422, { error: "The app was updated. Reload and try again." });
     const mine = access ? restrict(catalog, await access(request)) : catalog, saved = await store.list(key);
+    // The store checks this too, but an edit made for an older screen may not fit this one, and that isn't the reason.
+    if ((saved.at(-1)?.id ?? null) !== seen) return json(409, { error: new StaleError().message });
     try {
       propose(mine, saved, delta.ops);
     } catch (e) {

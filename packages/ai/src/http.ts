@@ -16,6 +16,8 @@ export interface AskHandlerOptions {
   allow?(user: string, request: Request): Promise<boolean> | boolean;
   /** What your app is, in a few words, such as "Dashboard of an online shop". */
   about?: string;
+  /** Where a new widget goes when the user doesn't say. Defaults to "end". */
+  place?: "start" | "end";
   limits?: Limits;
 }
 
@@ -39,7 +41,7 @@ function parse(body: string): Parameters<Ask>[0] | null {
  * Handles POST. It changes and saves nothing: the browser applies the result, which is checked again when saved.
  * The edits come from the browser because they may only live there. Wrong ones can only spoil the sender's own answer.
  */
-export function createAskHandler({ catalog, decide, user, access, allow, about, limits = LIMITS }: AskHandlerOptions) {
+export function createAskHandler({ catalog, decide, user, access, allow, about, place, limits = LIMITS }: AskHandlerOptions) {
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST") return json(405, { error: "Method not allowed." });
     const id = await user(request);
@@ -51,7 +53,7 @@ export function createAskHandler({ catalog, decide, user, access, allow, about, 
     const mine = access ? restrict(catalog, await access(request)) : catalog;
     if (allow && !(await allow(id, request))) return json(429, { error: "You've reached the limit for now. Try again later." });
     try {
-      return json(200, await interpret({ text: input.text, catalog: mine, tree: resolve(mine, input.deltas).tree, last: input.last, ...(about && { about }) }, decide, limits));
+      return json(200, await interpret({ text: input.text, catalog: mine, tree: resolve(mine, input.deltas).tree, last: input.last, ...(about && { about }), ...(place && { place }) }, decide, limits));
     } catch (e) {
       console.error(e);
       return json(502, { error: "That didn't go through. Try asking again." });

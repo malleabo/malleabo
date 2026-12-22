@@ -14,6 +14,16 @@ export interface WidgetDef {
   sizes: readonly Size[];
   props: Record<string, PropSpec>;
   defaults: Record<string, Value>;
+  /** What a prop's values mean, such as { metric: { aov: "Average order value" } }. The AI only sees those the user may have. */
+  meanings?: Record<string, Record<string, string>>;
+}
+
+/** Something about the page as a whole, such as its theme or the period it covers. Your app decides what it does. */
+export interface Setting {
+  /** What it changes, in a few words. The AI goes by this. */
+  about: string;
+  /** The choices. The first is the default. */
+  values: readonly Value[];
 }
 
 export interface Migration {
@@ -28,6 +38,8 @@ export interface Migration {
 export interface Catalog {
   version: number;
   widgets: Record<string, WidgetDef>;
+  /** Choices for the whole page. Read the current ones from `tree.settings`. */
+  settings?: Record<string, Setting>;
   migrations?: readonly Migration[];
   /** The screen a user starts from. Leave it out to start blank. */
   base?: Tree;
@@ -41,7 +53,8 @@ export type Op =
   | { op: "resize"; id: string; size: Size }
   | { op: "move"; id: string; after?: string }
   | { op: "remove"; id: string }
-  | { op: "density"; value: "comfortable" | "compact" };
+  | { op: "density"; value: "comfortable" | "compact" }
+  | { op: "setting"; name: string; value: Value };
 
 export interface Delta {
   id: string;
@@ -62,6 +75,8 @@ export interface Node {
 
 export interface Tree {
   density: "comfortable" | "compact";
+  /** The value of every setting in the catalog. Left out if it has none. */
+  settings?: Record<string, Value>;
   nodes: Node[];
 }
 
@@ -77,7 +92,12 @@ export function defineCatalog<const C extends Catalog>(catalog: C): C {
   for (const [name, def] of Object.entries(catalog.widgets)) {
     if (!def.sizes.length) throw new Error(`${name} needs at least one size`);
     for (const [prop, value] of Object.entries(def.defaults)) checkProp(def, prop, value);
+    for (const [prop, meanings] of Object.entries(def.meanings ?? {})) {
+      const spec = own(def.props, prop), odd = Object.keys(meanings).find((v) => !Array.isArray(spec) || !spec.map(String).includes(v));
+      if (odd) throw new Error(`${name}: a meaning for "${odd}", which isn't a value of ${prop}`);
+    }
   }
+  for (const [name, { values }] of Object.entries(catalog.settings ?? {})) if (!values.length) throw new Error(`setting ${name} needs at least one value`);
   if (catalog.base) {
     const tree = emptyTree();
     for (const node of catalog.base.nodes) {
@@ -126,17 +146,18 @@ export function restrict(catalog: Catalog, grants: Grants): Catalog {
   for (const [name, def] of Object.entries(catalog.widgets)) {
     const grant = own(grants, name);
     if (!grant) continue;
-    const props = { ...def.props }, defaults = { ...def.defaults };
+    const props = { ...def.props }, defaults = { ...def.defaults }, meanings = { ...def.meanings };
     const fits = grant === true || Object.entries(grant).every(([prop, limit]) => {
       const spec = own(def.props, prop);
       if (spec && limit === true) return true;
       const left = spec && overlap(spec, limit as Limit);
       if (!left) return false;
       props[prop] = left;
+      if (meanings[prop] && Array.isArray(left)) meanings[prop] = Object.fromEntries(Object.entries(meanings[prop]!).filter(([v]) => left.map(String).includes(v)));
       if (!allowed(left, defaults[prop])) defaults[prop] = "min" in left ? left.min : left[0]!;
       return true;
     });
-    if (fits) widgets[name] = { ...def, props, defaults };
+    if (fits) widgets[name] = { ...def, props, defaults, ...(def.meanings && { meanings }) };
   }
   const full = whole.get(catalog) ?? catalog, mine: Catalog = { ...catalog, widgets };
   whole.set(mine, full);
@@ -248,6 +269,13 @@ function apply(tree: Tree, op: Op, catalog: Catalog): void {
     tree.density = op.value;
     return;
   }
+  if (op.op === "setting") {
+    const setting = own(catalog.settings, op.name);
+    if (!setting) throw new Error(`no setting "${op.name}"`);
+    if (!setting.values.includes(op.value)) throw new Error(`${op.name} must be ${setting.values.join(" | ")}`);
+    tree.settings = { ...tree.settings, [op.name]: op.value };
+    return;
+  }
   if (op.op === "insert") {
     const def = widget(catalog, op.type);
     if (!/^[a-z][a-z0-9-]{0,30}$/.test(op.id ?? "") || op.id === "start") throw new Error("id must be short kebab-case, and not \"start\"");
@@ -332,6 +360,7 @@ export function resolve(catalog: Catalog, deltas: readonly Delta[], base?: Tree)
 /** Replays deltas on the unrestricted catalog, and remembers which op added each widget. */
 function replay(mine: Catalog, deltas: readonly Delta[], base?: Tree): { tree: Tree; conflicts: Conflict[]; added: Map<string, { delta: string; op: number }> } {
   const catalog = whole.get(mine) ?? mine, tree = structuredClone(base ?? catalog.base ?? emptyTree());
+  if (catalog.settings) tree.settings = { ...Object.fromEntries(Object.entries(catalog.settings).map(([name, s]) => [name, s.values[0]!])), ...tree.settings };
   const conflicts: Conflict[] = [], added = new Map<string, { delta: string; op: number }>();
   for (const delta of deltas) {
     if (delta.off) continue;
@@ -356,7 +385,7 @@ export function propose(catalog: Catalog, deltas: readonly Delta[], ops: readonl
   const { tree } = replay(catalog, deltas, base), hides = (n: Node) => whole.has(catalog) && !visible(catalog, n);
   ops.forEach((op: Op, i) => {
     try {
-      const named = [op.op === "insert" || op.op === "density" ? undefined : op.id, op.op === "insert" || op.op === "move" ? op.after : undefined];
+      const named = [op.op === "insert" || op.op === "density" || op.op === "setting" ? undefined : op.id, op.op === "insert" || op.op === "move" ? op.after : undefined];
       const secret = tree.nodes.find((n) => named.includes(n.id) && hides(n));
       if (secret) throw new Error(`no widget "${secret.id}"`);
       apply(tree, op, catalog);

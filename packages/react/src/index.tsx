@@ -3,11 +3,13 @@ import { propose, resolve, restrict, type Catalog, type Conflict, type Delta, ty
 import type { Ask, Outcome, Suggestion } from "@malleabo/ai";
 
 export { catalogFrom, malleable, type AppOptions, type Malleable, type MalleableOptions } from "./malleable.js";
+export { AskBar, says, type AskBarProps } from "./ask-bar.js";
 
 /** One React component per widget name in the catalog. */
 export type Components = Record<string, ComponentType<any>>;
 
-const span: Record<Size, number> = { s: 3, m: 6, l: 12 };
+/** Columns out of 12, on a wide surface and on a narrow one such as a phone. */
+const WIDE: Record<Size, number> = { s: 3, m: 6, l: 12 }, NARROW: Record<Size, number> = { s: 6, m: 12, l: 12 };
 
 /** Keeps one broken widget from taking down the page. */
 class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -20,10 +22,31 @@ class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 
-/** Draws a resolved tree on a 12 column grid. */
-export function Surface({ tree, components, app = {}, className }: { tree: Tree; components: Components; /** Values for each widget's `fixed` props. */ app?: Record<string, unknown>; className?: string }) {
+export interface SurfaceProps {
+  /** `ui.tree` */
+  tree: Tree;
+  components: Components;
+  /** Values for each widget's `fixed` props. */
+  app?: Record<string, unknown>;
+  className?: string;
+  /** Pixels between widgets. Halved when the user asks for a tighter screen. Defaults to 16. */
+  gap?: number;
+  /** Below this width in pixels, small widgets take half the row and the others all of it. Defaults to 640. */
+  narrow?: number;
+}
+
+/** Draws a resolved tree on a 12 column grid: small is 3 columns, medium 6 and large 12. */
+export function Surface({ tree, components, app = {}, className, gap = 16, narrow = 640 }: SurfaceProps) {
+  const box = useRef<HTMLDivElement>(null), [small, setSmall] = useState(false), span = small ? NARROW : WIDE;
+  useEffect(() => {
+    const element = box.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => setSmall(element.clientWidth > 0 && element.clientWidth < narrow));
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [narrow]);
   return (
-    <div className={className} data-density={tree.density} style={{ display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: tree.density === "compact" ? 8 : 16 }}>
+    <div ref={box} className={className} data-density={tree.density} {...Object.fromEntries(Object.entries(tree.settings ?? {}).map(([name, value]) => [`data-${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, String(value)]))} style={{ display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: tree.density === "compact" ? gap / 2 : gap }}>
       {tree.nodes.map((node) => {
         const Widget = Object.hasOwn(components, node.type) ? components[node.type] : undefined;
         const names: readonly string[] = (Widget as any)?.malleable?.fixed ?? [];
@@ -45,7 +68,7 @@ export interface MalleaboUI {
   error: Error | null;
   /** Loads saved edits and access again. Never rejects: a failure is reported in `error`. */
   reload(): Promise<void>;
-  /** The screen to draw. Before saved edits load it is the base screen, or empty while access isn't known. */
+  /** The screen to draw, with the preview if there is one. Before saved edits load it is the base screen, or empty while access isn't known. */
   tree: Tree;
   /** Ops that no longer fit. Show these to the user. */
   conflicts: Conflict[];
@@ -57,6 +80,14 @@ export interface MalleaboUI {
    * done, a few suggestions as buttons, or that it can't be done. Needs the `ask` option.
    */
   ask(text: string): Promise<Outcome>;
+  /**
+   * Shows what a request would do while the user is still typing. Call it on every keystroke: it waits for a
+   * pause, and `tree` becomes the changed screen. Nothing is saved until `ask`, which reuses the answer.
+   * Call it with "" to go back.
+   */
+  preview(text: string): void;
+  /** What the preview on the screen would do, or null. */
+  previewing: Outcome | null;
   /** Does one of the suggestions from `ask`. */
   choose(suggestion: Suggestion, text: string): Promise<void>;
   commit(ops: Op[], why: string): Promise<Tree>;
@@ -75,6 +106,8 @@ export interface MalleaboOptions extends Key {
   access?: Grants | (() => Promise<Grants>) | null;
   /** `httpAsk(url)` lets users change the screen by typing. Create it once, like the store. */
   ask?: Ask;
+  /** How long to wait for a pause in typing before a preview, in milliseconds. Defaults to 250. */
+  pause?: number;
   /** Your kill switch: false shows the base UI and saves nothing. */
   enabled?: boolean;
 }
@@ -89,7 +122,7 @@ const NOTHING: Loaded = { deltas: [], grants: null, ready: false, error: null };
 
 /** Loads a user's deltas and gives you the UI plus the calls that change it. */
 export function useMalleabo(options: MalleaboOptions): MalleaboUI {
-  const { catalog, store, app, user, access, enabled = true } = options;
+  const { catalog, store, app, user, access, enabled = true, pause = 250 } = options;
   const fetchAccess = typeof access === "function" ? access : undefined;
   // One object per user and setup. Anything loaded for another one is never shown, not even for a frame.
   const scope = useMemo(() => ({ key: { app, user }, store, fetchAccess, enabled }), [app, user, store, fetchAccess, enabled]);
@@ -155,19 +188,60 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
   const choose = useCallback(async ({ ops, undo: back }: Suggestion, text: string) => {
     if (back) return latest.current.length ? undo() : undefined;
     await commit(ops, text.slice(0, 90));
-    last.current = { scope, ids: ops.flatMap((op) => (op.op === "density" || op.op === "remove" ? [] : [op.id])) };
+    last.current = { scope, ids: ops.flatMap((op) => (op.op === "density" || op.op === "setting" || op.op === "remove" ? [] : [op.id])) };
   }, [commit, undo, scope]);
   const { ask: listen } = options;
-  const ask = useCallback(async (text: string): Promise<Outcome> => {
+
+  /** Asks once per text and screen, so a preview and the request that follows share one answer. */
+  const heard = useRef<{ scope: object; catalog: Catalog; seen: string; answer: Promise<Outcome> } | null>(null);
+  const hear = useCallback((text: string): Promise<Outcome> => {
     if (!listen) throw new Error("useMalleabo needs the `ask` option for this.");
     if (!enabled) throw new Error("Customizing is switched off.");
-    const outcome = await listen({ text, deltas: latest.current, last: last.current?.scope === scope ? last.current.ids : [], version: mine.version });
-    if (outcome.kind === "do") await choose(outcome, text);
-    return outcome;
-  }, [listen, enabled, scope, mine, choose]);
+    const seen = JSON.stringify([text, latest.current.map((d) => [d.id, d.off])]), was = heard.current;
+    if (was?.scope === scope && was.catalog === mine && was.seen === seen) return was.answer;
+    const answer = listen({ text, deltas: latest.current, last: last.current?.scope === scope ? last.current.ids : [], version: mine.version });
+    heard.current = { scope, catalog: mine, seen, answer };
+    answer.catch(() => { if (heard.current?.answer === answer) heard.current = null; });
+    return answer;
+  }, [listen, enabled, scope, mine]);
+
+  const [draft, setDraft] = useState<{ scope: object; outcome: Outcome } | null>(null);
+  const typed = useRef(0), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => { typed.current++; clearTimeout(timer.current); }, [scope]);
+  const preview = useCallback((text: string) => {
+    const turn = ++typed.current, request = text.trim();
+    clearTimeout(timer.current);
+    if (request.length < 4) return setDraft(null);
+    timer.current = setTimeout(async () => {
+      const outcome = await hear(request).catch(() => null); // a failed preview is no preview. `ask` will report it.
+      if (turn === typed.current) setDraft(outcome && { scope, outcome });
+    }, pause);
+  }, [hear, scope, pause]);
+  const ask = useCallback(async (text: string): Promise<Outcome> => {
+    typed.current++;
+    clearTimeout(timer.current);
+    try {
+      const outcome = await hear(text.trim());
+      if (outcome.kind === "do") await choose(outcome, text);
+      return outcome;
+    } finally {
+      heard.current = null;
+      setDraft(null);
+    }
+  }, [hear, choose]);
+
+  const previewing = draft?.scope === scope ? draft.outcome : null;
+  const shown = useMemo(() => {
+    if (previewing?.kind !== "do" || !previewing.ops.length) return tree;
+    try {
+      return propose(mine, deltas, previewing.ops);
+    } catch {
+      return tree; // the screen changed in the meantime
+    }
+  }, [previewing, tree, mine, deltas]);
 
   return {
-    ready, error, tree, conflicts, deltas, catalog: mine, commit, ask, choose, undo,
+    ready, error, tree: shown, conflicts, deltas, catalog: mine, commit, ask, preview, previewing, choose, undo,
     reload: useCallback(() => load(true), [load]),
     setOff: useCallback((id: string, off: boolean) => change(() => store.setOff(scope.key, id, off)), [store, scope, change]),
   };
