@@ -7,6 +7,7 @@
 | `@malleabo/react` | `catalogFrom`, `malleable`, `useMalleabo`, `Surface`, `AskBar`, `Sidebar`, `useNav`, `says` |
 | `@malleabo/core` | `defineCatalog`, `defineAccess`, `restrict`, `openPage`, `listPages`, `resolve`, `propose`, `checkRelease`, `browserStore`, `memoryStore` |
 | `@malleabo/core/http` | Browser: `httpStore`, `httpAccess`. Server: `createHandler` |
+| `@malleabo/core/drag` | `dragList`, for a [sidebar of your own](pages.md#the-sidebar-is-up-to-you) |
 | `@malleabo/core/node` | `toNode`, `nodeRequest` |
 | `@malleabo/ai` | `httpAsk`, `matchWords`, `interpret` |
 | `@malleabo/ai/server` | Only on a server: `createAskHandler`, `clef`, `clefApi`, `jev`, `gemini`, `readAnswers` |

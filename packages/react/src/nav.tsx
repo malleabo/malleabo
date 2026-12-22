@@ -1,5 +1,6 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import type { PageInfo } from "@malleabo/core";
+import { dragList } from "@malleabo/core/drag";
 
 /** Everything a sidebar, menu or tab bar needs. It is `ui.nav`, and what `useNav()` returns. */
 export interface Nav {
@@ -34,20 +35,23 @@ export interface SidebarProps {
 }
 
 /**
- * A plain list of pills, with a way to add and remove them. Use it as a widget, put it in your own layout, or
+ * A plain list of pills, with a way to add, remove and drag them. Use it as a widget, put it in your own layout, or
  * write your own with `useNav`. It has no styles: use `className` and the `data-` attributes.
  */
 export function Sidebar({ nav: given, className, href }: SidebarProps) {
   const around = useContext(NavContext), nav = given ?? around;
   if (!nav) throw new Error("Sidebar needs nav={ui.nav}, or a <Surface nav={ui.nav}> around it");
+  const box = useRef<HTMLElement>(null), latest = useRef(nav);
+  latest.current = nav;
+  useEffect(() => dragList(box.current!, (page, after) => latest.current.pin(page, after)), []);
   const more = nav.pages.filter((p) => !p.pinned && p.movable);
   return (
-    <nav className={className} aria-label="Pages" data-sidebar="">
+    <nav ref={box} className={className} aria-label="Pages" data-sidebar="">
       <ul>
         {nav.pills.map((p) => {
-          const same = { "data-pill": p.id, "data-locked": p.malleable ? undefined : "", "aria-current": p.id === nav.page?.id ? ("page" as const) : undefined, children: p.name };
+          const same = { "data-pill": p.id, "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown", "data-locked": p.malleable ? undefined : "", "aria-current": p.id === nav.page?.id ? ("page" as const) : undefined, children: p.name };
           return (
-            <li key={p.id}>
+            <li key={p.id} data-drag={p.id}>
               {href ? <a href={href(p.id)} {...same} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); nav.open(p.id); }} /> : <button type="button" {...same} onClick={() => nav.open(p.id)} />}
               {p.movable && <button type="button" data-unpin="" aria-label={`Take ${p.name} out of the sidebar`} onClick={() => void nav.unpin(p.id)}>×</button>}
             </li>

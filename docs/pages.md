@@ -93,6 +93,18 @@ function Menu({ look }: { look: "words" | "icons" }) {
 
 Give it `props: { look: ["words", "icons"] }`, and users can change how it looks, like any other widget.
 
+**Dragging.** Users can drag the pills of `Sidebar` into another order with a mouse, by pressing and holding on a touch screen, or with Alt and the arrow keys. To get the same in your own sidebar, give each item `data-drag` and call `dragList`:
+
+```tsx
+import { dragList } from "@malleabo/core/drag";
+
+const nav = useNav(), list = useRef<HTMLUListElement>(null), latest = useRef(nav);
+latest.current = nav;
+useEffect(() => dragList(list.current!, (page, after) => latest.current.pin(page, after)), []);
+
+<ul ref={list}>{nav.pills.map((p) => <li key={p.id} data-drag={p.id}>...</li>)}</ul>
+```
+
 | `ui.nav` and `useNav()` | What it is |
 | --- | --- |
 | `page` | The open page |
@@ -104,7 +116,7 @@ Give it `props: { look: ["words", "icons"] }`, and users can change how it looks
 
 Each page is `{ id, name, about, malleable, pinned, movable }`. `movable` says whether the user may add or remove its pill.
 
-`Sidebar` has no styles. Use `[data-pill]`, `[aria-current=page]`, `[data-locked]`, `[data-unpin]` and `[data-add-page]`.
+`Sidebar` has no styles. Use `[data-pill]`, `[aria-current=page]`, `[data-locked]`, `[data-unpin]`, `[data-add-page]`, and `[data-dragging]` on the pill that is being dragged.
 
 ## Pages your app draws
 

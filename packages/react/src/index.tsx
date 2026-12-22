@@ -300,7 +300,7 @@ export function useMalleabo(options: MalleaboOptions): MalleaboUI {
         // It gets its pill, so they can find it again. If that can't be saved, the page still opens.
         if (info?.movable && !info.pinned && enabled) commit([{ op: "pin", page }], `Open ${info.name}`).catch(() => {});
       },
-      pin: async (page, after) => void (await commit([{ op: "pin", page, ...(after !== undefined && { after }) }], `Add ${named(page).name} to the sidebar`)),
+      pin: async (page, after) => void (await commit([{ op: "pin", page, ...(after !== undefined && { after }) }], named(page).pinned ? `Move ${named(page).name} in the sidebar` : `Add ${named(page).name} to the sidebar`)),
       unpin: async (page) => void (await commit([{ op: "unpin", page }], `Take ${named(page).name} out of the sidebar`)),
     };
   }, [mine, shown, go, commit, enabled]);

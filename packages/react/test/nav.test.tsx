@@ -94,6 +94,35 @@ it("undo opens the page the change was on", async () => {
   expect(ui.nav.page?.id).toBe("stock"); // a pill isn't on any one page
 });
 
+it("pills can be dragged into another order, and moved with the keyboard", async () => {
+  document.body.append(box);
+  await show({ store: memoryStore() });
+  const li = (id: string) => box.querySelector<HTMLElement>(`[data-drag=${id}]`)!, button = (id: string) => li(id).querySelector("button")!;
+  // 40 pixels each, one below the other
+  const measure = () => box.querySelectorAll<HTMLElement>("[data-drag]").forEach((e, i) => { e.getBoundingClientRect = () => ({ left: 0, top: i * 40, width: 100, height: 40 }) as DOMRect; });
+  const point = (type: string, target: EventTarget, y: number, pointerType = "mouse") => target.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 1, pointerType, button: 0, clientX: 5, clientY: y }));
+  measure();
+  await act(async () => { point("pointerdown", button("settings"), 100); point("pointermove", window, 90); point("pointermove", window, 25); });
+  expect([li("settings").dataset.dragging, li("stock").style.transform]).toEqual(["", "translateY(40px)"]);
+  await act(async () => { point("pointerup", window, 25); button("settings").click(); });
+  await act(() => new Promise<void>((done) => setTimeout(done, 80)));
+  expect(pills()).toEqual(["[Home]", "Settings", "Stock"]); // and the click that ends a drag opened nothing
+  expect([li("settings").dataset.dragging, li("stock").style.transform]).toEqual([undefined, ""]);
+  expect(ui.deltas[0]!.why).toBe("Move Settings in the sidebar");
+
+  // Moving a finger scrolls. Escape puts it back.
+  measure();
+  await act(async () => { point("pointerdown", button("stock"), 100, "touch"); point("pointermove", window, 20, "touch"); point("pointerup", window, 20, "touch"); });
+  await act(async () => { point("pointerdown", button("stock"), 100); point("pointermove", window, 5); window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); point("pointerup", window, 5); });
+  expect(ui.deltas).toHaveLength(1);
+
+  await act(async () => { button("stock").focus(); button("stock").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true })); });
+  await act(() => new Promise<void>((done) => setTimeout(done, 80)));
+  expect(pills()).toEqual(["[Home]", "Stock", "Settings"]);
+  expect(document.activeElement?.textContent).toBe("Stock");
+  box.remove();
+});
+
 it("opening a page adds its pill, and undo takes both back", async () => {
   const store = memoryStore();
   await show({ store });
