@@ -3,6 +3,7 @@
  * decision model, so it is asked first and only counts when it is sure. The `model` repo trains it.
  */
 import type { Ask, Here } from "./ask.js";
+import { beyond } from "./beyond.js";
 import { interpret, type Answer, type Decider, type Outcome, type Question, type Request } from "./index.js";
 
 /** Thrown by the small model for what it was never taught: pages, settings it can't match, one widget by another. */
@@ -170,6 +171,9 @@ export function smallModel(buffer: ArrayBuffer): SmallModel {
       return value === undefined ? [] : [[name, value] as const];
     })), rest = [...set.values()].reduce((left, v) => left.replace(plainly(v), "  "), low);
     if (Object.keys(questions).some((name) => name.startsWith("setting:")) && SETS.test(rest)) throw new Beyond();
+
+    // Telling "why are refunds up" from "show refunds" takes a larger model.
+    if (beyond(said)) throw new Beyond();
 
     const { mean, rows } = encode(said), words = apart(rows), asks = { widget: unit(linear(mean, "ask_widget")), value: unit(linear(mean, "ask_value")) };
     /** How well each option fits, the way it was trained: as a whole, and word by word. */

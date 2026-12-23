@@ -5,6 +5,7 @@
  * questions from the catalog and the current screen, the model picks answers, and code turns the answers
  * into ops. The model never writes anything, so it can't ask for a widget or a value that doesn't exist.
  */
+import { beyond } from "./beyond.js";
 import { clausesOf, complete, pointing, upward } from "./clauses.js";
 import { changesPage, listPages, propose, type PageInfo, type Catalog, type Node, type Op, type PropSpec, type Size, type Tree, type Value, type WidgetDef } from "@malleabo/core";
 
@@ -247,6 +248,9 @@ export function questions(request: Request): Record<string, Question> {
 
 /** How close a second widget has to come before it's a question of which one they mean. */
 const TIE = 0.75;
+
+/** From here on, "that is nothing a screen can do" counts, if the words say so too. */
+const DOUBT = 0.1;
 
 /** How much "(absent)" counts against a widget that is there. */
 const ABSENT = 0.7;
@@ -566,7 +570,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
   const sure = (id: string) => (called === undefined ? chance(answers.page, id) : called === id ? Math.max(0.9, chance(answers.page, id)) : 0), noPage = called === undefined ? chance(answers.page, "(none)") : 0;
   // "whats failing" may not sound like a request, but a widget that clearly answers it says that it is one.
   // The same goes for "add reviews here", which sounds like adding a page but names none.
-  const fits = Math.max(0, best - 0.5) * 2, lentOther = other < 0.7 ? other * fits : 0, lent = lentOther + (chance(intent, "go") + chance(intent, "pin")) * noPage * fits;
+  const fits = Math.max(0, best - 0.5) * 2, lentOther = other < 0.7 && !beyond(request.text) ? other * fits : 0, lent = lentOther + (chance(intent, "go") + chance(intent, "pin")) * noPage * fits;
   // The page settings they name, and how sure that is.
   const page = Object.entries(catalog.settings ?? {}).flatMap(([name, { values }]) => values.map((value) => ({ name, value, v: chance(answers[`setting:${name}`], String(value)) }))).filter(({ v }) => v >= 0.02);
   const setting = ({ name, value }: (typeof page)[number]): Op[] => (tree.settings?.[name] === value ? [] : [{ op: "setting", name, value }]);
@@ -709,6 +713,10 @@ function judge(request: Parameters<typeof readings>[0], answers: Record<string, 
   // "remove the number", with two of them: whichever is likelier is still a coin toss.
   const tie = options.some((o) => o.target && top.target && o.target !== top.target && o.p >= top.p * TIE);
   if ((top.p < limits.act || (tie && guesses.length > 1)) && guesses.length) return { kind: "ask", options: guesses };
+  const far = top.type !== undefined && top.target === undefined && offTopic >= DOUBT ? beyond(request.text) : undefined;
+  if (far === "job") return { kind: "cant", reason: "off-topic" };
+  // "why did sales drop": a chart of sales doesn't say why, but may still help. So offer it, unless reasons are what it shows.
+  if (far && !/\b(reasons?|why|causes?|forecast|predict|expected|advice)\b/i.test(catalog.widgets[top.type!]!.about)) return top.ops.length ? { kind: "ask", options: guesses.slice(0, 1) } : { kind: "cant", reason: "off-topic" };
   return top.ops.length || top.undo || top.go !== undefined ? { kind: "do", ...plain(top) } : { kind: "same", label: top.label };
 }
 

@@ -6,7 +6,7 @@ import type { MalleaboUI } from "./index.js";
 export function says(outcome: Outcome): string {
   if (outcome.kind === "do") return `${outcome.label}.${outcome.unsure ? ` This part wasn't clear: ${outcome.unsure.join(", ")}.` : ""}`;
   if (outcome.kind === "same") return "It's already like that.";
-  if (outcome.kind === "ask") return "Did you mean one of these?";
+  if (outcome.kind === "ask") return outcome.options.length > 1 ? "Did you mean one of these?" : "Would this help?";
   if (outcome.reason === "locked") return "That can't be changed here.";
   if (outcome.reason === "no-room") return "With these widths, they can't be placed like that. Try another size first.";
   if (outcome.reason === "missing") return "That isn't available here.";
