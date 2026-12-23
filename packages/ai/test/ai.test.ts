@@ -165,6 +165,17 @@ it("does every part of a longer request, and says which part wasn't clear", asyn
   expect(out).toMatchObject({ kind: "do", label: "Show low stock. Remove orders", unsure: ["drop juggle"], ops: [{ op: "insert", id: "low-stock" }, { op: "remove", id: "orders" }] });
 });
 
+it("asks what \"them\" means once it is on the screen", async () => {
+  const seen: string[][] = [], decide: Decider = async (state, qs) => {
+    const { request } = state as { request: string }, target = qs.target?.type === "choice" ? Object.keys(qs.target.criteria) : [];
+    if (request === "make them bigger") seen.push(target);
+    return scripted({ "show visits": { intent: "show", widget: "Kpi: visits" }, "make them bigger": { intent: "bigger", target: "(that)" } }).decide(state, qs);
+  };
+  const out = await interpret({ text: "show visits and make them bigger", catalog, tree }, decide);
+  expect(seen).toEqual([expect.arrayContaining(["kpi-visits"])]);
+  expect(out).toMatchObject({ kind: "do", ops: [{ op: "insert", id: "kpi-visits" }, { op: "resize", id: "kpi-visits", size: "m" }] });
+});
+
 it("never empties the page because of \"them\"", async () => {
   const script: Script = { "put stock first": { intent: "first", widget: "LowStock" }, "take them all away": { intent: "screen", screen: "clear" } };
   expect(await run("put stock first. take them all away", {}, { script })).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock" }], unsure: ["take them all away"] });

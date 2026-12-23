@@ -21,6 +21,18 @@ it("puts the name in place of \"them\"", () => {
   expect(cut("quotes and sales are no use to me. take them off")).toEqual(["take quotes off", "take sales off"]);
 });
 
+it("repeats a verb that was only said once", () => {
+  expect(cut("put orders at the top and the map at the bottom")).toEqual(["put orders at the top", "put the map at the bottom"]);
+  expect(cut("make the map bigger and reviews smaller")).toEqual(["make the map bigger", "make reviews smaller"]);
+  expect(cut("put orders at the top, map and stock at the bottom")).toEqual(["put orders at the top", "put map at the bottom", "put stock at the bottom"]);
+  expect(cut("put orders at the top and the map can go")).toEqual(["put orders at the top", "the map can go"]);
+  expect(cut("put orders at the top. reviews bigger")).toEqual(["put orders at the top", "reviews bigger"]);
+});
+
+it("leaves \"i don't need\" out of the names", () => {
+  expect(cut("i dont need the map or the channels. take them both off")).toEqual(["take the map off", "take the channels off"]);
+});
+
 it("leaves one request in one piece", () => {
   for (const text of ["profits and losses", "make the high and low tides bigger", "show top products and low stock", "swap the map and the reviews", "the calendar is eating half my screen, cut it down", "lose the map, nobody looks at it", "make it dark and compact"]) expect(cut(text)).toEqual([text]);
   expect(cut("drop the cakes and pies", (a, b) => a.endsWith("cakes") && b.startsWith("pies"))).toEqual(["drop the cakes and pies"]);

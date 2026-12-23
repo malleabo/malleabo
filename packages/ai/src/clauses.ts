@@ -97,8 +97,13 @@ export function clausesOf(text: string, joined: (left: string, right: string) =>
     if (same) group.push(p);
     else groups.push([p]);
   });
+  let before = "";
   return groups.map((group) => {
-    const whole = text.slice(group[0]!.from, group.at(-1)!.to).trim();
+    const said = text.slice(group[0]!.from, group.at(-1)!.to).trim(), verb = group[0]!.hard ? undefined : OPEN.exec(before)?.[0];
+    // "put orders at the top and the map at the bottom": the second one needs the "put" too.
+    const shared = verb && !FRONT.test(said) && !MODAL.test(said) && [PLACE, SIZE].some((end) => [before, said].every((t) => new RegExp(`\\s(?:${end})`, "i").test(t)));
+    const whole = shared ? `${verb} ${said}` : said;
+    before = whole;
     return { text: whole, units: apart(whole, joined) };
   });
 }
@@ -118,8 +123,8 @@ function apart(clause: string, joined: (left: string, right: string) => boolean)
   if (things.length < 2) return [clause];
   if (pointing) {
     // "quotes and sales are no use to me. take them off": "take quotes off", "take sales off".
-    const bare = things.map((t) => { const cut = t.search(ENDS); return (cut > 0 ? t.slice(0, cut) : t).replace(LEAD, "").replace(/^(?:so|and|but)\s+/i, "").trim(); });
-    return bare.map((name) => (AT_ONCE.test(final) ? final.replace(new RegExp(POINTING.source, "i"), () => name) : `${name} ${final}`));
+    const bare = things.map((t) => { const named = t.replace(LEAD, ""), cut = named.search(ENDS); return (cut > 0 ? named.slice(0, cut) : named).replace(/^(?:so|and|but)\s+/i, "").trim(); });
+    return bare.map((name) => (AT_ONCE.test(final) ? final.replace(new RegExp(`${POINTING.source}(?: both\\b)?`, "i"), () => name) : `${name} ${final}`));
   }
   const end = (at > 0 ? final.slice(at) : "") + (tail && `, ${tail}`);
   return things.map((t, i) => `${i ? `${lead} ` : ""}${t}${end}`.replace(/\b(?:both|all three|all(?= (?:go|come|be|leave|sit|move)\b))\s+/gi, "").trim());

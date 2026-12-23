@@ -731,7 +731,8 @@ function joining({ catalog }: Request): (left: string, right: string) => boolean
 
 /**
  * Does a message with several requests one by one, each on the screen that the ones before it left. The model is asked
- * about all of them at once, so this takes hardly longer than one. Null if cutting it up made no sense.
+ * about all of them at once, so this takes hardly longer than one. Only "make them bigger" waits, because what it
+ * means may not be on the screen yet. Null if cutting it up made no sense.
  */
 async function inTurn(request: Request, decide: Decider, limits: Limits): Promise<Outcome | null> {
   // Pages and places have ways of their own to name two things in one request.
@@ -743,7 +744,7 @@ async function inTurn(request: Request, decide: Decider, limits: Limits): Promis
     first?.catch(() => {}); // reported when it is used
     return first;
   };
-  const heard = clauses.map((c) => (c.units.length > 1 && upward(c.text) ? [...c.units].reverse() : c.units).map((text) => ({ text, first: hear(text) })));
+  const heard = clauses.map((c, i) => (c.units.length > 1 && upward(c.text) ? [...c.units].reverse() : c.units).map((text) => ({ text, first: i > 0 && pointing(text) ? undefined : hear(text) })));
 
   const done: Suggestion[] = [], unsure: string[] = [];
   let { tree, last } = request, go: string | undefined, it: string | undefined;
