@@ -5,6 +5,7 @@
  * questions from the catalog and the current screen, the model picks answers, and code turns the answers
  * into ops. The model never writes anything, so it can't ask for a widget or a value that doesn't exist.
  */
+import { clausesOf, complete, pointing, upward } from "./clauses.js";
 import { changesPage, listPages, propose, type PageInfo, type Catalog, type Node, type Op, type PropSpec, type Size, type Tree, type Value, type WidgetDef } from "@malleabo/core";
 
 /* ---------- decision models ---------- */
@@ -722,8 +723,65 @@ async function each(request: Request, move: Move, p: number, decide: Decider): P
   return { label: `${MOVES[move][1]} ${meant.map((n) => name(n.type, n.props, catalog.widgets[n.type]!)).join("; ")}`, ops, p, count: meant.length };
 }
 
+/** Whether an "and" is inside a widget's or page's own name or description: "profit and loss". */
+function joining({ catalog }: Request): (left: string, right: string) => boolean {
+  const texts = [...Object.entries(catalog.widgets).flatMap(([type, def]) => [titled(type, def), def.about, ...Object.values(def.meanings ?? {}).flatMap((m) => Object.values(m))]), ...Object.values(catalog.pages ?? {}).flatMap((p) => [p.name ?? "", p.about ?? ""])].map((t) => ` ${plainly(t)} `);
+  return (left, right) => { const a = plainly(left).split(" ").at(-1), b = plainly(right).split(" ")[0]; return !!a && !!b && texts.some((t) => t.includes(` ${a} and ${b} `)); };
+}
+
+/**
+ * Does a message with several requests one by one, each on the screen that the ones before it left. The model is asked
+ * about all of them at once, so this takes hardly longer than one. Null if cutting it up made no sense.
+ */
+async function inTurn(request: Request, decide: Decider, limits: Limits): Promise<Outcome | null> {
+  // Pages and places have ways of their own to name two things in one request.
+  const whole = (text: string) => (pagesOf(request).length > 0 && NAV.test(text.replace(/\b(?:the|my|this|a) page\b/gi, ""))) || relationIn({ ...request, text }) !== undefined;
+  const clauses = clausesOf(request.text, joining(request)).map((c) => (whole(c.text) ? { ...c, units: [c.text] } : c));
+  if (clauses.flatMap((c) => c.units).length < 2) return null;
+  const hear = (text: string) => {
+    const part = { ...request, text }, first = exact(part) ? undefined : decide(describeState(part, complete(text) ? undefined : request.text), questions(part));
+    first?.catch(() => {}); // reported when it is used
+    return first;
+  };
+  const heard = clauses.map((c) => (c.units.length > 1 && upward(c.text) ? [...c.units].reverse() : c.units).map((text) => ({ text, first: hear(text) })));
+
+  const done: Suggestion[] = [], unsure: string[] = [];
+  let { tree, last } = request, go: string | undefined, it: string | undefined;
+  const take = async (text: string, first?: ReturnType<Decider>): Promise<boolean> => {
+    let answers = first;
+    const once: Decider = (state, asked) => { const now = answers ?? decide(state, asked); answers = undefined; return now; };
+    const one = await single({ ...request, text, tree, last, ...(it !== undefined && { it }) }, once, limits);
+    if (one.kind === "same") return true;
+    // "I don't need the map or the reviews. Take both away" is never about the whole page.
+    if (one.kind === "do" && one.ops.length && pointing(text) && tree.nodes.length > 1 && !propose(request.catalog, [], one.ops, tree).nodes.some((n) => !n.side)) return false;
+    // Once they open another page, the rest is about a screen that isn't here.
+    if (one.kind !== "do" || one.undo || (go !== undefined && one.ops.some((op) => changesPage(request.catalog, tree, op)))) return false;
+    done.push(one);
+    if (one.unsure) unsure.push(...one.unsure);
+    go = one.go ?? go;
+    it = one.go ?? one.ops.flatMap((op) => (op.op === "pin" ? [op.page] : []))[0] ?? it;
+    if (one.ops.length) tree = propose(request.catalog, [], one.ops, tree);
+    return true;
+  };
+  const touched = (from: number) => done.slice(from).flatMap((d) => d.ops.flatMap((op) => ("id" in op && op.op !== "remove" ? [op.id] : [])));
+  for (const [i, units] of heard.entries()) {
+    const from = done.length, missed: string[] = [];
+    for (const { text, first } of units) if (!(await take(text, first))) missed.push(text);
+    // "high and low water": two halves of one name.
+    if (missed.length && !(units.length > 1 && (await take(clauses[i]!.text)))) unsure.push(...missed);
+    const now = touched(from);
+    if (now.length) last = now; // "show reviews and make them bigger"
+  }
+  if (!done.length || (done.length === 1 && unsure.length && !clauses.slice(1).some((c) => complete(c.text)))) return null;
+  return { kind: "do", label: [...new Set(done.map((d) => d.label))].join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) };
+}
+
 /** Works out what a request means for this user's screen. Nothing is changed or saved. */
 export async function interpret(request: Request, decide: Decider, limits: Limits = LIMITS): Promise<Outcome> {
+  return (await inTurn(request, decide, limits)) ?? single(request, decide, limits);
+}
+
+async function single(request: Request, decide: Decider, limits: Limits): Promise<Outcome> {
   const parts = split(request.text), verbs = parts.slice(1).some((part) => VERB.test(part));
   const plain = verbs ? null : exact(request);
   if (plain) return plain;

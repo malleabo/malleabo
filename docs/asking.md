@@ -16,6 +16,8 @@ The model can't ask for a widget or value that doesn't exist, because it can onl
 
 [The guide](guide.md) shows the route and the page. In short: `createAskHandler` on your server, `httpAsk` in the browser, and `<AskBar ui={ui} />` or your own box.
 
+**Several things at once.** "alarms can go, map and forecast to the top" is cut into three requests by code, and the model hears each one by itself, all at the same time. They are done in order, so "show reviews and make them bigger" works. What isn't clear is left out and named in `outcome.unsure`. This goes by English words.
+
 **Optional: show changes while the user types.** `<AskBar ui={ui} live />` previews a change at each pause in typing, and saves it on Enter. Each pause is a request to the model, so it costs about three times as much. It is off by default.
 
 ## Outcomes

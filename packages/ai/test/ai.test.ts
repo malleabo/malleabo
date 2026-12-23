@@ -161,8 +161,13 @@ it("offers guesses when it isn't sure, and declines when it has no idea", async 
 
 it("does every part of a longer request, and says which part wasn't clear", async () => {
   const text = "show low stock, drop the orders and juggle";
-  const out = await run(text, { several: 0.9 }, { script: { "show low stock": { intent: "show", widget: "LowStock" }, "drop the orders": { intent: "remove", target: "orders" }, juggle: { intent: "other" } } });
-  expect(out).toMatchObject({ kind: "do", label: "Show low stock. Remove orders", unsure: ["juggle"], ops: [{ op: "insert", id: "low-stock" }, { op: "remove", id: "orders" }] });
+  const out = await run(text, { several: 0.9 }, { script: { "show low stock": { intent: "show", widget: "LowStock" }, "drop the orders": { intent: "remove", target: "orders" }, "drop juggle": { intent: "other" } } });
+  expect(out).toMatchObject({ kind: "do", label: "Show low stock. Remove orders", unsure: ["drop juggle"], ops: [{ op: "insert", id: "low-stock" }, { op: "remove", id: "orders" }] });
+});
+
+it("never empties the page because of \"them\"", async () => {
+  const script: Script = { "put stock first": { intent: "first", widget: "LowStock" }, "take them all away": { intent: "screen", screen: "clear" } };
+  expect(await run("put stock first. take them all away", {}, { script })).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock" }], unsure: ["take them all away"] });
 });
 
 it("hears a second request by its verb, even if the model doesn't", async () => {
