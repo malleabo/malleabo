@@ -392,11 +392,20 @@ function exactWidget(request: Request): Outcome | null {
   return ops.length ? { kind: "do", label: label(MOVES[move][1]), ops, p: 1 } : { kind: "same", label: label(MOVES[move][1]) };
 }
 
+const SEE = /^(?:please )?(?:open|go to|take me to|show(?: me)?|see) (?:the |my |our )?(.+?)(?: page)?(?: (?:please|pls))?$/;
+/** Whether a page's name is also something a widget shows. "show orders" may then be about the widget. */
+function shownToo({ catalog }: Request, page: PageInfo): boolean {
+  const name = ` ${plainly(page.name).replace(/s$/, "")}`;
+  return Object.entries(catalog.widgets).some(([type, def]) => !def.sides && [titled(type, def), def.about, ...choosable(def).flatMap(([, spec]) => (range(spec) ? [] : spec.map((v) => words(String(v))))), ...Object.values(def.meanings ?? {}).flatMap((m) => Object.values(m))].some((text) => ` ${plainly(text)}`.includes(name)));
+}
+
 function exactPage(request: Request): Outcome | null {
   const pages = pagesOf(request), said = pageWords(request).trim(), named = calledPages(request);
   if (!pages.length) return null;
   const bare = said.replace(/^(the|my) /, "").replace(/ (please|pls)$/, "").replace(/ (page|tab)$/, ""), page = pages.find((p) => plainly(p.name) === bare);
   if (page && page.id !== request.catalog.page) return { kind: "do", label: `Open ${page.name}`, ops: opening(page), go: page.id, p: 1 };
+  const wanted = SEE.exec(said)?.[1], seen = pages.find((p) => plainly(p.name) === wanted);
+  if (seen && !shownToo(request, seen)) return seen.id === request.catalog.page ? { kind: "same", label: `Open ${seen.name}` } : { kind: "do", label: `Open ${seen.name}`, ops: opening(seen), go: seen.id, p: 1 };
 
   const names = named.map((p) => plainly(p.name)).join("|"), all = /\b(all|every)\b/.test(said) || /\bthe (pills|tabs|chips)$/.test(said);
   const phrase = new RegExp(names ? `\\b(?:${names})(?: (?:and|the|page|${names}))* ${PILL}\\b|\\b${PILL} (?:for|to|of|called|named|that says) (?:the |my )?(?:${names})\\b(?: (?:and|the|${names}))*` : `\\b(?:pill|tab|chip)s?\\b`);

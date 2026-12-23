@@ -336,6 +336,16 @@ it("opening a page gives it its pill, so they can find it again", async () => {
   expect(await page("home", "add extra to my sidebar and open it", { intent: "pin", page: "extra" }, parts)).toMatchObject({ go: "extra", ops: [{ op: "pin", page: "extra" }] });
 });
 
+it("opens a page asked for by its own name without the model, unless a widget shows that too", async () => {
+  const ask = async (text: string, on = "home") => { const c = openPage(paged, on), { decide, asked } = scripted({}); return { out: await interpret({ text, catalog: c, tree: resolve(c, []).tree }, decide), asked: asked.length }; };
+  for (const text of ["show me extra", "Show extra", "open the extra page", "go to extra please", "take me to extra"]) expect([text, await ask(text)]).toMatchObject([text, { asked: 0, out: { kind: "do", go: "extra", ops: [{ op: "pin", page: "extra" }] } }]);
+  expect(await ask("show me month-end")).toMatchObject({ asked: 0, out: { go: "close" } });
+  expect(await ask("show me extra", "extra")).toEqual({ asked: 0, out: { kind: "same", label: "Open Extra" } });
+  expect(await ask("show the extra tab")).toMatchObject({ asked: 0, out: { ops: [{ op: "pin", page: "extra" }] } });
+  // Stock is also a widget, and the rest says more than a name.
+  for (const text of ["show me stock", "show extra in the sidebar", "show me extra orders", "don't show me extra"]) expect([text, (await ask(text)).asked > 0]).toEqual([text, true]);
+});
+
 it("adds or removes several pills at once", async () => {
   const bare = defineCatalog({ ...paged, pages: { home: { pill: "optional" }, orders: { pill: "optional" }, stock: { pill: "optional" }, settings: { pill: "always" } } });
   const ask = (text: string, picks: Script[string], pinned: string[] = [], script: Script = {}) => run(text, picks, { catalog: openPage(bare), tree: resolve(openPage(bare), pinned.length ? [{ id: "a", base: 3, why: "x", ops: pinned.map((page) => ({ op: "pin" as const, page })) }] : []).tree, script });
