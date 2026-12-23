@@ -92,9 +92,9 @@ Copy `model.bin` from `@malleabo/small` to your public folder as `malleabo.bin`.
 
 | 120 requests for three apps it had never seen | |
 | --- | --- |
-| Done in the browser | 54 of the 93 that could be done |
+| Done in the browser | 65 of the 93 that could be done |
 | Done wrong | 2 |
-| Passed on | 64 |
+| Passed on | 53 |
 | Time | About 45 ms on a desktop computer. Phones haven't been measured. |
 
 - **It always passes on** pages, placing one widget by another, and settings that aren't called by their exact name.
