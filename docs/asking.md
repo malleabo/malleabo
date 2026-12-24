@@ -39,7 +39,7 @@ The model can't ask for a widget or value that doesn't exist, because it can onl
 | `no-room` | Two widgets can't be placed like that with their current widths, such as one above the other when both fit side by side |
 | `off-topic` | Not something a screen can do, such as sending an email |
 
-A question a screen can't answer, such as "why did sales drop", is never acted on when the model has doubts. If a widget may still help, it comes back as `ask`, with that widget as the only option.
+Before showing something, the model is asked one more question, apart from the others: would any of these widgets tell them what they ask? If not, `"refund order 1042"` comes back as `cant`. If one may still be of use, as in "why did sales drop", it comes back as `ask` with that widget as a button.
 
 ## Keep your key safe
 

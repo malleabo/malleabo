@@ -88,7 +88,7 @@ export function clausesOf(text: string, joined: (left: string, right: string) =>
     else if (ASKS.test(now)) same = false;
     else if (p.hard) same = false;
     else if (front) same = false;
-    else if (result) same = bare || (!had.result && OPEN.test(before[0]!) && !MODAL.test(now)) || (!had.result && WANTING.test(before[0]!) && !MODAL.test(now) && !new RegExp(`(?:${SIZE}|${GONE})`, "i").test(now)); // "put the lots" + "the bids up top"
+    else if (result) same = bare || (!had.result && OPEN.test(before[0]!) && !MODAL.test(now) && (p.and || !DROPPING.test(before[0]!))) || (!had.result && WANTING.test(before[0]!) && !MODAL.test(now) && !new RegExp(`(?:${SIZE}|${GONE})`, "i").test(now)); // "put the lots" + "the bids up top"
     else {
       // A name alone. It goes with what follows if that is still missing its names, as in "lose the map, reviews and stock to the top". Removing is never a guess.
       const rest = pieces.slice(i + 1), stop = rest.findIndex((q) => q.hard || FRONT.test(said(q)) || RESULT.test(said(q))), next = stop < 0 ? undefined : rest[stop]!;
@@ -132,6 +132,25 @@ function apart(clause: string, joined: (left: string, right: string) => boolean)
 
 /** Whether it says what to do, and not just with what. */
 export const complete = (text: string): boolean => FRONT.test(text) || RESULT.test(text);
+/** Whether it is only a greeting or thanks. */
+export const chat = (text: string): boolean => CHAT.test(text.trim());
+/** Whether it makes sense by itself. "low stock" needs the rest of the message: is it to be shown, or hidden? */
+export const alone = (text: string): boolean => complete(text) || /^(?:who|what|which|where|when|how|is|are|do|does|did|have|has)/i.test(text.trim()) || text.trim().split(/\s+/).length > 3;
+
+const SAID = {
+  first: new RegExp("(?:to|at|on|near) (?:the )?(?:very |page |screen )*(?:top|start|front)\\b|\\b(?:up|on) top\\b|\\bfirst(?: (?:please|pls))?$", "i"),
+  last: new RegExp("(?:to|at|on|near|down) (?:the )?(?:very |page |screen )*(?:bott?om|end)\\b|\\blast(?: (?:please|pls))?$", "i"),
+  bigger: /\b(?:big+er|larger|wider|huge|massive|enormous|enlarge|expand|widen)\b(?! than)|\btoo (?:small|tiny|little|narrow)\b/i,
+  smaller: /\b(?:smaller|narrower|shrink|shrunk|half the size|hogging)\b(?! than)|\b(?:too|way too|so) (?:big|large|wide|huge)\b/i,
+};
+const AWAY = new RegExp(`^${TELLS}${POLITE}(?:hide|remove|delete|ditch|lose|bin|chuck|scrap|dump|kill|axe|get rid of|drop|(?:do not|don't|don’t|dont|no longer) (?:need|want)|take\\b.*\\b(?:off|away|out|down))\\b|\\b(?:can|could|should|may) (?:just |now )?(?:go|leave|disappear)(?: (?:now|too|please|pls|thanks|away|completely))*$|\\sgone$`, "i");
+/** The one thing they say in so many words should happen to a widget that is there. Undefined if they say none, or several. */
+export function said(text: string): "first" | "last" | "bigger" | "smaller" | "remove" | undefined {
+  const plain = text.trim().replace(/[.!?]+$/, ""), all = (Object.keys(SAID) as (keyof typeof SAID)[]).filter((k) => SAID[k].test(plain));
+  if (/^(?:who|what|which|where|when|why|how|is|are|did|do we|does)\b/i.test(plain)) return undefined;
+  return all.length > 1 ? undefined : (all[0] ?? (AWAY.test(plain) ? "remove" : undefined));
+}
+
 /** "take them all off": only about what was just named. */
 export const pointing = (text: string): boolean => new RegExp(POINTING.source, "i").test(text);
 /** Whether these go to the top, where the last one placed ends up first. */

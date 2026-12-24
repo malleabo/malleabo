@@ -27,6 +27,7 @@ export const matchWords: Decider = async (state, questions) => {
   let said = words;
   const overlap = (about: string) => [...stems(about)].filter((w) => said.has(w)).length;
   const answer = (name: string, q: Question): Answer => {
+    if (name === "helps") return { type: "noul", noul: 1 }; // it only knows words, so it can't tell
     if (q.type === "noul") return { type: "noul", noul: name === "several" ? (/,|\band\b/.test(text) ? 0.8 : 0.1) : overlap(q.instructions.split("? ")[1] ?? "") ? 0.9 : 0.1 };
     // "revenue next to orders": the first one moves, the second one stays.
     const [, one = "", two = ""] = /^(.*?)\b(?:next to|beside|above|below|under|and|with)\b(.*)$/.exec(text) ?? [];

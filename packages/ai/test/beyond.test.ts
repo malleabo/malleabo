@@ -11,18 +11,19 @@ it("tells jobs and reasons from things to look at", () => {
 
 const catalog = defineCatalog({ version: 1, widgets: {
   Sales: { about: "Sales per day", sizes: ["m"], props: {}, defaults: {} },
-  Reruns: { about: "Jobs that had to be done again, with the reasons", sizes: ["m"], props: {}, defaults: {} },
 } });
-const ask = (text: string, widget: string, show: number, other: number) => {
+const ask = (text: string, helps: number, other = 0.3) => {
   const pick = (options: Record<string, number>): Answer => ({ type: "choice", choice: Object.keys(options)[0]!, probabilities: options });
-  const decide: Decider = async (_, qs) => Object.fromEntries(Object.entries(qs).map(([k, q]) => [k, q.type === "noul" ? { type: "noul", noul: 0 } : pick(k === "intent" ? { show, other } : k === "widget" ? { [widget]: 0.95, missing: 0.05 } : { [Object.keys(q.criteria).at(-1)!]: 1 })]));
+  const decide: Decider = async (_, qs) => Object.fromEntries(Object.entries(qs).map(([k, q]) => [k, q.type === "noul" ? { type: "noul", noul: k === "helps" ? helps : 0 } : pick(k === "intent" ? { show: 0.9 - other, other } : k === "widget" ? { Sales: 0.95, missing: 0.05 } : { [Object.keys(q.criteria).at(-1)!]: 1 })]));
   return interpret({ text, catalog, tree: { ...resolve(catalog, []).tree, nodes: [] } }, decide);
 };
+const sales = [{ ops: [{ op: "insert", type: "Sales" }] }];
 
-it("declines a job, and offers a widget for a reason instead of showing it", async () => {
-  expect(await ask("refund order 1042", "Sales", 0.6, 0.3)).toEqual({ kind: "cant", reason: "off-topic" });
-  expect(await ask("why did sales drop", "Sales", 0.6, 0.3)).toMatchObject({ kind: "ask", options: [{ ops: [{ op: "insert", type: "Sales" }] }] });
-  // Reasons are what this one shows, and here the model has no doubt.
-  expect(await ask("why do we redo jobs", "Reruns", 0.6, 0.3)).toMatchObject({ kind: "do", ops: [{ type: "Reruns" }] });
-  expect(await ask("why not show me sales", "Sales", 0.95, 0.02)).toMatchObject({ kind: "do", ops: [{ type: "Sales" }] });
+it("only shows a widget that answers the question", async () => {
+  expect(await ask("sales please", 0.9)).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "Sales" }] });
+  expect(await ask("refund order 1042", 0.05)).toEqual({ kind: "cant", reason: "off-topic" });
+  expect(await ask("what do we pay per ream", 0.05, 0)).toEqual({ kind: "cant", reason: "missing" });
+  // In between, and for a reason, it may still be of use.
+  expect(await ask("sales by region", 0.2)).toMatchObject({ kind: "ask", options: sales });
+  expect(await ask("why did sales drop", 0.05)).toMatchObject({ kind: "ask", options: sales });
 });

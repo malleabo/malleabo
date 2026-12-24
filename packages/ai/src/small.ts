@@ -161,6 +161,7 @@ export function smallModel(buffer: ArrayBuffer): SmallModel {
 
   const decide: Decider = async (state, questions) => {
     const about = state as { request: string; "part of"?: string }, { intent, widget, target } = questions;
+    if (questions.helps) return {}; // it can't tell, and only acts when it is sure of the rest
     if (intent?.type !== "choice" || widget?.type !== "choice" || questions.mover) throw new Beyond();
     // "the map", in "hide the reviews and the map"
     const said = (about["part of"] !== undefined && !VERB.test(about.request.toLowerCase()) ? (VERB.exec(about["part of"].toLowerCase())?.[1] ?? "") : "") + about.request, low = plainly(said);

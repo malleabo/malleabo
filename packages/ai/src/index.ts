@@ -6,7 +6,7 @@
  * into ops. The model never writes anything, so it can't ask for a widget or a value that doesn't exist.
  */
 import { beyond } from "./beyond.js";
-import { clausesOf, complete, pointing, upward } from "./clauses.js";
+import { alone, chat, clausesOf, complete, pointing, said, upward } from "./clauses.js";
 import { changesPage, listPages, propose, type PageInfo, type Catalog, type Node, type Op, type PropSpec, type Size, type Tree, type Value, type WidgetDef } from "@malleabo/core";
 
 /* ---------- decision models ---------- */
@@ -249,8 +249,11 @@ export function questions(request: Request): Record<string, Question> {
 /** How close a second widget has to come before it's a question of which one they mean. */
 const TIE = 0.75;
 
-/** From here on, "that is nothing a screen can do" counts, if the words say so too. */
-const DOUBT = 0.1;
+/** How much of the doubt goes to an action that the words name. */
+const HEED = 0.7;
+
+/** How likely a widget has to answer the question: below `offer` nothing is shown, below `sure` it is only offered. */
+const HELPS = { offer: 0.2, sure: 0.3 };
 
 /** How much "(absent)" counts against a widget that is there. */
 const ABSENT = 0.7;
@@ -558,9 +561,18 @@ function reorder(request: Request, answers: Record<string, Answer>, called: stri
   return out;
 }
 
+/** What should happen, with more weight on what they say in so many words: "make the crew shifts bigger". */
+function heeded(request: Request, { intent, target }: Record<string, Answer>): Answer | undefined {
+  const move = intent?.type === "choice" && !NAV.test(request.text) && relationIn(request) === undefined ? said(request.text) : undefined;
+  // Only for a widget that is there. "orders bigger" may also mean: show them, large.
+  if (intent?.type !== "choice" || !move || chance(target, "(absent)") >= 0.5) return intent;
+  const lent = HEED * (1 - chance(intent, move) - chance(intent, "screen"));
+  return { ...intent, probabilities: Object.fromEntries(Object.entries({ [move]: 0, ...intent.probabilities }).map(([k, p]) => [k, k === move ? p + lent : k === "screen" ? p : p * (1 - HEED)])) };
+}
+
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
 export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true; full?: true })[]; missing: number; absent: number; offTopic: number; /** The kind of widget they clearly name. */ named?: string } {
-  const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { intent, widget, target, screen } = answers;
+  const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { widget, target, screen } = answers, intent = heeded(request, answers);
   const asking = /^(show|see|display|give|what|how|where|who|when|which)\b/i.test(request.text.trim()), resizing = asking ? undefined : GROW.test(request.text) ? "bigger" : SHRINK.test(request.text) ? "smaller" : undefined;
   const shows = chance(intent, "show") * (resizing ? 0.1 : 1), other = chance(intent, "other"), missing = chance(widget, "missing"), raw = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0);
   // A sidebar draws votes from requests that never mention it. Those go to the other widgets.
@@ -570,7 +582,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
   const sure = (id: string) => (called === undefined ? chance(answers.page, id) : called === id ? Math.max(0.9, chance(answers.page, id)) : 0), noPage = called === undefined ? chance(answers.page, "(none)") : 0;
   // "whats failing" may not sound like a request, but a widget that clearly answers it says that it is one.
   // The same goes for "add reviews here", which sounds like adding a page but names none.
-  const fits = Math.max(0, best - 0.5) * 2, lentOther = other < 0.7 && !beyond(request.text) ? other * fits : 0, lent = lentOther + (chance(intent, "go") + chance(intent, "pin")) * noPage * fits;
+  const fits = Math.max(0, best - 0.5) * 2, lentOther = other < 0.7 ? other * fits : 0, lent = lentOther + (chance(intent, "go") + chance(intent, "pin")) * noPage * fits;
   // The page settings they name, and how sure that is.
   const page = Object.entries(catalog.settings ?? {}).flatMap(([name, { values }]) => values.map((value) => ({ name, value, v: chance(answers[`setting:${name}`], String(value)) }))).filter(({ v }) => v >= 0.02);
   const setting = ({ name, value }: (typeof page)[number]): Op[] => (tree.settings?.[name] === value ? [] : [{ op: "setting", name, value }]);
@@ -688,6 +700,19 @@ export function readings(request: Request & { /** The page that "it" means, in "
   };
 }
 
+/**
+ * Asks the model about one request. Questions asked together influence each other, and whether a widget helps at all
+ * is judged much better alone. So that is asked at the same time, but apart, unless they plainly want something else.
+ */
+async function hear(request: Request, decide: Decider, whole?: string): Promise<Record<string, Answer>> {
+  const state = describeState(request, whole), widgets = Object.entries(request.catalog.widgets);
+  const [answers, more] = await Promise.all([
+    decide(state, questions(request)),
+    said(request.text) || !widgets.length ? {} : decide(state, { helps: { type: "noul", instructions: `The dashboard can only show these: ${widgets.map(([type, def]) => `${titled(type, def)} (${def.about})`).join("; ")}. Would seeing one of them give the user what they ask for? No if they want something done, such as sending, booking or changing a record. No if they want a reason, advice or a prediction, or information that none of these has.` } }),
+  ]);
+  return { ...answers, ...more };
+}
+
 /** What the questions are about. */
 export function describeState({ text, tree, catalog, about, last = [] }: Request, whole?: string) {
   // Only when they point at something. Otherwise it draws the model to this widget or page even if they name another.
@@ -697,7 +722,7 @@ export function describeState({ text, tree, catalog, about, last = [] }: Request
 }
 
 /** "show top products and low stock": the parts of a longer request. */
-const split = (text: string) => text.split(/\s*(?:[,;]|\band then\b|\bthen\b|\band\b|\bplus\b)\s*/i).filter((t) => /[a-z0-9]/i.test(t));
+const split = (text: string) => text.split(/\s*(?:[,;]|\band then\b|\bthen\b|\band\b|\bplus\b)\s*/i).filter((t, _, all) => /[a-z0-9]/i.test(t) && (all.length === 1 || !chat(t)));
 
 const VERB = /^(also |then |please )*(show|hide|add|remove|drop|delete|put|move|make|open|go|give|get|take|bring|change|switch|set|use|turn|swap|replace|lose|ditch|shrink|enlarge|undo|clear)\b/i;
 
@@ -713,10 +738,13 @@ function judge(request: Parameters<typeof readings>[0], answers: Record<string, 
   // "remove the number", with two of them: whichever is likelier is still a coin toss.
   const tie = options.some((o) => o.target && top.target && o.target !== top.target && o.p >= top.p * TIE);
   if ((top.p < limits.act || (tie && guesses.length > 1)) && guesses.length) return { kind: "ask", options: guesses };
-  const far = top.type !== undefined && top.target === undefined && offTopic >= DOUBT ? beyond(request.text) : undefined;
-  if (far === "job") return { kind: "cant", reason: "off-topic" };
-  // "why did sales drop": a chart of sales doesn't say why, but may still help. So offer it, unless reasons are what it shows.
-  if (far && !/\b(reasons?|why|causes?|forecast|predict|expected|advice)\b/i.test(catalog.widgets[top.type!]!.about)) return top.ops.length ? { kind: "ask", options: guesses.slice(0, 1) } : { kind: "cant", reason: "off-topic" };
+  // Showing something is only an answer if it tells them what they ask. Changing a widget that is there always is.
+  const helps = top.type === undefined || top.target !== undefined || (top.ops.length > 0 && top.ops.every((op) => op.op === "set")) ? 1 : answers.helps?.type === "noul" ? answers.helps.noul : 1;
+  if (helps < HELPS.sure) {
+    // "why did sales drop": a chart of sales doesn't say why, but may still be of use. So offer it.
+    const offer = helps >= HELPS.offer || beyond(request.text) === "why" ? guesses.filter((o) => o.ops.length).slice(0, 2) : [];
+    return offer.length ? { kind: "ask", options: offer } : { kind: "cant", reason: missing > chance(answers.intent, "other") ? "missing" : "off-topic" };
+  }
   return top.ops.length || top.undo || top.go !== undefined ? { kind: "do", ...plain(top) } : { kind: "same", label: top.label };
 }
 
@@ -747,20 +775,18 @@ async function inTurn(request: Request, decide: Decider, limits: Limits): Promis
   const whole = (text: string) => (pagesOf(request).length > 0 && NAV.test(text.replace(/\b(?:the|my|this|a) page\b/gi, ""))) || relationIn({ ...request, text }) !== undefined;
   const clauses = clausesOf(request.text, joining(request)).map((c) => (whole(c.text) ? { ...c, units: [c.text] } : c));
   if (clauses.flatMap((c) => c.units).length < 2) return null;
-  const hear = (text: string) => {
-    const part = { ...request, text }, first = exact(part) ? undefined : decide(describeState(part, complete(text) ? undefined : request.text), questions(part));
+  const listen = (text: string) => {
+    const part = { ...request, text }, first = exact(part) ? undefined : hear(part, decide, alone(text) ? undefined : request.text);
     first?.catch(() => {}); // reported when it is used
     return first;
   };
-  const heard = clauses.map((c, i) => (c.units.length > 1 && upward(c.text) ? [...c.units].reverse() : c.units).map((text) => ({ text, first: i > 0 && pointing(text) ? undefined : hear(text) })));
+  const heard = clauses.map((c, i) => (c.units.length > 1 && upward(c.text) ? [...c.units].reverse() : c.units).map((text) => ({ text, first: i > 0 && pointing(text) ? undefined : listen(text) })));
 
-  const done: Suggestion[] = [], unsure: string[] = [];
+  const done: Suggestion[] = [], same: string[] = [], unsure: string[] = [];
   let { tree, last } = request, go: string | undefined, it: string | undefined;
   const take = async (text: string, first?: ReturnType<Decider>): Promise<boolean> => {
-    let answers = first;
-    const once: Decider = (state, asked) => { const now = answers ?? decide(state, asked); answers = undefined; return now; };
-    const one = await single({ ...request, text, tree, last, ...(it !== undefined && { it }) }, once, limits);
-    if (one.kind === "same") return true;
+    const one = await single({ ...request, text, tree, last, ...(it !== undefined && { it }) }, decide, limits, first);
+    if (one.kind === "same") { same.push(one.label); return true; }
     // "I don't need the map or the reviews. Take both away" is never about the whole page.
     if (one.kind === "do" && one.ops.length && pointing(text) && tree.nodes.length > 1 && !propose(request.catalog, [], one.ops, tree).nodes.some((n) => !n.side)) return false;
     // Once they open another page, the rest is about a screen that isn't here.
@@ -781,6 +807,7 @@ async function inTurn(request: Request, decide: Decider, limits: Limits): Promis
     const now = touched(from);
     if (now.length) last = now; // "show reviews and make them bigger"
   }
+  if (!done.length && same.length && !unsure.length) return { kind: "same", label: same.join(". ") };
   if (!done.length || (done.length === 1 && unsure.length && !clauses.slice(1).some((c) => complete(c.text)))) return null;
   return { kind: "do", label: [...new Set(done.map((d) => d.label))].join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) };
 }
@@ -790,7 +817,8 @@ export async function interpret(request: Request, decide: Decider, limits: Limit
   return (await inTurn(request, decide, limits)) ?? single(request, decide, limits);
 }
 
-async function single(request: Request, decide: Decider, limits: Limits): Promise<Outcome> {
+/** `heard`: what the model already said about it. */
+async function single(request: Request, decide: Decider, limits: Limits, heard?: ReturnType<Decider>): Promise<Outcome> {
   const parts = split(request.text), verbs = parts.slice(1).some((part) => VERB.test(part));
   const plain = verbs ? null : exact(request);
   if (plain) return plain;
@@ -820,7 +848,7 @@ async function single(request: Request, decide: Decider, limits: Limits): Promis
     if (done.length && !unsure.length) return both();
   }
 
-  const answers = await decide(describeState(request), questions(request)), several = answers.several?.type === "noul" ? answers.several.noul : 0;
+  const answers = await (heard ?? hear(request, decide)), several = answers.several?.type === "noul" ? answers.several.noul : 0;
   const whole = judge(request, answers, limits);
 
   // "add orders and stock to my sidebar" is one request, unless a second verb says otherwise.
@@ -830,7 +858,7 @@ async function single(request: Request, decide: Decider, limits: Limits): Promis
   const list = several >= 0.5 || verbs || (request.catalog.settings && chance(answers.intent, "screen") >= 0.3);
   if (list && clear.length) {
     // "hide the map" stands on its own, and the other half would only confuse it. "low stock" needs the whole.
-    const { done, unsure, both } = oneByOne(await Promise.all(parts.map((text, i) => (clear[i] ? null : decide(describeState({ ...request, text }, VERB.test(text) ? undefined : request.text), questions({ ...request, text }))))));
+    const { done, unsure, both } = oneByOne(await Promise.all(parts.map((text, i) => (clear[i] ? null : hear({ ...request, text }, decide, VERB.test(text) || alone(text) ? undefined : request.text)))));
     // If the parts make no sense on their own, the "and" probably wasn't a list.
     if (done.length && (done.length > 1 || whole.kind !== "do" || (verbs && unsure.length))) return both();
   }

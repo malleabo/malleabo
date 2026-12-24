@@ -28,7 +28,7 @@ const scripted = (script: Script) => {
     const picks = script[(state as { request: string }).request] ?? {}, out: Record<string, Answer> = {};
     for (const [key, q] of Object.entries(qs)) {
       const pick = picks[key];
-      if (q.type === "noul") out[key] = { type: "noul", noul: typeof pick === "number" ? pick : 0.05 };
+      if (q.type === "noul") out[key] = { type: "noul", noul: typeof pick === "number" ? pick : key === "helps" ? 0.95 : 0.05 };
       else {
         const fallback = ["(unsaid)", "(absent)", "missing", "other"].find((o) => o in q.criteria) ?? Object.keys(q.criteria)[0]!;
         const probabilities = typeof pick === "object" ? pick : { [typeof pick === "string" ? pick : fallback]: 0.95 };
