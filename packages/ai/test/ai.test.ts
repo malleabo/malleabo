@@ -147,7 +147,8 @@ it("changes the whole screen", async () => {
   expect(await run("x", { intent: "smaller", screen: "compact", target: "(that)" })).toMatchObject({ kind: "do", ops: [{ op: "density", value: "compact" }] });
   expect(await run("x", { intent: "screen", screen: "compact" })).toMatchObject({ ops: [{ op: "density", value: "compact" }] });
   expect(await run("x", { intent: "screen", screen: "undo" })).toMatchObject({ kind: "do", undo: true, ops: [] });
-  const wiped = await run("x", { intent: "screen", screen: "clear" });
+  expect(await run("log me out", { intent: "screen", screen: "clear" })).not.toMatchObject({ kind: "do" });
+  const wiped = await run("wipe it all", { intent: "screen", screen: "clear" });
   expect(wiped.kind === "do" && propose(catalog, [], wiped.ops).nodes).toEqual([]);
 });
 

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { clausesOf } from "../src/clauses.js";
+import { clausesOf, said } from "../src/clauses.js";
 
 const cut = (text: string, joined?: (left: string, right: string) => boolean) => clausesOf(text, joined).flatMap((c) => c.units);
 
@@ -40,4 +40,14 @@ it("leaves one request in one piece", () => {
 
 it("skips small talk", () => {
   expect(cut("Hi there! The map can go. Thanks so much")).toEqual(["The map can go"]);
+});
+
+it("doesn't take a remark for another request", () => {
+  for (const text of ["bidder map is just decoration, off it goes", "i already know my best sellers, you can take that list down", "hide the money chart, my staff can see this screen"]) expect(cut(text)).toEqual([text]);
+  expect(cut("collectors keep asking about the pieces and i lose track")).not.toContain("i lose track");
+});
+
+it("hears the one thing they say in so many words", () => {
+  for (const [text, want] of [["make the crew shifts bigger", "bigger"], ["sales gone", "remove"], ["drop the idle time", "remove"], ["drop the idle time to the bottom", "last"], ["the map is kinda huge", "smaller"], ["press hours up top", "first"]] as const) expect([text, said(text)]).toEqual([text, want]);
+  for (const text of ["it doesnt have to be that massive", "lots with the priciest first", "newest at top", "orders bigger than 100", "how big is the map", "i lose track", "show sales"]) expect([text, said(text)]).toEqual([text, undefined]);
 });

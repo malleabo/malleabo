@@ -14,7 +14,7 @@ const NEEDS = "put|move|stick|shove|push|pop|place|send|bring|pull|make|cut|get(
 /** Asks for something to look at. Any ending may follow. */
 const WANTS = "want|need|show(?: me)?|see|give me|have|add|bring back";
 /** "i keep missing it" tells something. "i want" asks. */
-const TELLS = "(?!(?:(?:so|and|but|cos|because) )*(?:i|we|they|he|she) (?:just |only |always |never |still )*(?:have|keep|get|make|take|send|open|see|only|never|always)\\b)";
+const TELLS = "(?!(?:(?:so|and|but|cos|because) )*(?:i|we|they|he|she) (?:just |only |always |never |still |already )*(?!want|wanna|need|gotta|would|d\\b|can|could|do\\b|dont|don't|don’t|no longer|also|really|just|now|like|have to|should|might)[a-z]+)";
 const starts = (verbs: string) => new RegExp(`^${TELLS}${POLITE}(?:${verbs})\\b`, "i");
 const FRONT = starts(`${DOES}|${NEEDS}|want|need`), DOING = starts(DOES), DROPPING = starts("take|drop|throw"), OPEN = starts(NEEDS), WANTING = starts(WANTS), LOOKING = starts("show(?: me)?|see|give me|want|need|add|open|go to|bring back"), CHANGING = starts("swap|replace|switch|change|set|turn|use|pin|unpin|open|go to|undo");
 const LEAD = new RegExp(`^${TELLS}${POLITE}(?:${DOES}|${NEEDS}|want|need)\\b`, "i");
@@ -28,7 +28,7 @@ const RESULT = new RegExp(`(?:^|\\s)(?:${PLACE}|${SIZE}|${GONE}|(?:can|could|sho
 /** Starts the shared ending: "are both too tiny", "can go", "at the top". */
 const ENDS = new RegExp(`\\s(?:both |all |each )?(?:${HELPS}\\s|${PLACE}|${SIZE}|${GONE})`, "i");
 const MODAL = new RegExp(`\\s${HELPS}\\s(?!of\\b)`, "i");
-const POINTING = /\b(?:it|em|them|they|that one|the lot|(?:all|both) of (?:them|those|these)|all (?:two|three|four)|both(?= (?:off|away|out|of|to|at|big|small|large|go)|$)|(?:that|this|those|these)(?=$| (?:please|pls|on|off|away|out|to|at|up|down|here|a bit|big+er|larger|smaller|wider|huge)\b))\b/i;
+const POINTING = /\b(?:(?:that|this|those|these) (?:list|chart|graph|table|thing|one|map|number|panel|tile|widget|box|card)s?|it|em|them|they|that one|the lot|(?:all|both) of (?:them|those|these)|all (?:two|three|four)|both(?= (?:off|away|out|of|to|at|big|small|large|go)|$)|(?:that|this|those|these)(?=$| (?:please|pls|on|off|away|out|to|at|up|down|here|a bit|big+er|larger|smaller|wider|huge)\b))\b/i;
 /** Small talk, and what they say about themselves. */
 const CHAT = /^(?:hi|hiya|hey|hello|(?:good )?(?:morning|afternoon|evening)|thanks?|thank you|thx|ta|cheers|please|pls|ok|okay|right|sorry)(?: (?:there|all|team|so much|a lot|a million|you|again|in advance|please|a few things|everyone|mate|love))*$/i;
 const SELF = /^(?:so )?(?:i|im|i'm|i’m|i've|i’ve|ive|we|we're|we’re|my eyes)\b/i, ASKS = /^(?:so |also )?(?:can|could|would|should) (?!you\b|we\b|i\b|it\b|they\b|that\b)/i;
@@ -38,9 +38,9 @@ const MOANS = /\b(too|so|way too|hogging|eating|filling|swallowing|tak(?:es?|ing
 const UNWANTED = starts("(?:do not|don't|don’t|dont|no longer) (?:need|want)");
 
 /** Says something about what was just named, without asking for anything. */
-const remark = (piece: string, soft = true) => !FRONT.test(piece) && !RESULT.test(piece) && ((soft && /\s(?:it|them)\b/i.test(piece)) || /^(?:it|them|they|no ?(?:one|body)|its|it's|never|just|cos|cause|because|since|as) /i.test(piece) || SELF.test(piece));
+const remark = (piece: string, soft = true) => !FRONT.test(piece) && !RESULT.test(piece) && ((soft && /\s(?:it|them)\b/i.test(piece)) || /^(?:(?:my|our|the) \w+ (?:can|keeps?|never|always|will|wont)|it|them|they|no ?(?:one|body)|its|it's|never|just|cos|cause|because|since|as) /i.test(piece) || SELF.test(piece));
 /** Starts with "it" or "them", after a verb if there is one: "make em bigger", "can they go". */
-const AT_ONCE = new RegExp(`^${POLITE}(?:(?:${DOES}|${NEEDS}|want|need)\\s+)?(?:${POINTING.source})`, "i");
+const AT_ONCE = new RegExp(`^(?:off|away|out|down) (?:it|they) goe?s?\\b|^${POLITE}(?:(?:${DOES}|${NEEDS}|want|need)\\s+)?(?:${POINTING.source})`, "i");
 const NAMELESS = new RegExp(`^${POLITE}(?:${SIZE}|${PLACE}|${GONE})(?: (?:please|pls|thanks|too))*$`, "i");
 
 /** Two words that belong together, whatever the app is about. */
@@ -140,14 +140,15 @@ export const alone = (text: string): boolean => complete(text) || /^(?:who|what|
 const SAID = {
   first: new RegExp("(?:to|at|on|near) (?:the )?(?:very |page |screen )*(?:top|start|front)\\b|\\b(?:up|on) top\\b|\\bfirst(?: (?:please|pls))?$", "i"),
   last: new RegExp("(?:to|at|on|near|down) (?:the )?(?:very |page |screen )*(?:bott?om|end)\\b|\\blast(?: (?:please|pls))?$", "i"),
-  bigger: /\b(?:big+er|larger|wider|huge|massive|enormous|enlarge|expand|widen)\b(?! than)|\btoo (?:small|tiny|little|narrow)\b/i,
-  smaller: /\b(?:smaller|narrower|shrink|shrunk|half the size|hogging)\b(?! than)|\b(?:too|way too|so) (?:big|large|wide|huge)\b/i,
+  bigger: /\b(?:big+er|larger|wider|enlarge|expand|widen)\b(?! than)|\b(?:make|want|need|get|have)\b.*\b(?:huge|massive|enormous)\b|\btoo (?:small|tiny|little|narrow)\b/i,
+  smaller: /\b(?:smaller|narrower|shrink|shrunk|half the size|hogging)\b(?! than)|\b(?:too|way too|so|kinda|pretty|really|that) (?:big|large|wide|huge|massive)\b|\bsize down\b/i,
 };
 const AWAY = new RegExp(`^${TELLS}${POLITE}(?:hide|remove|delete|ditch|lose|bin|chuck|scrap|dump|kill|axe|get rid of|drop|(?:do not|don't|don’t|dont|no longer) (?:need|want)|take\\b.*\\b(?:off|away|out|down))\\b|\\b(?:can|could|should|may) (?:just |now )?(?:go|leave|disappear)(?: (?:now|too|please|pls|thanks|away|completely))*$|\\sgone$`, "i");
 /** The one thing they say in so many words should happen to a widget that is there. Undefined if they say none, or several. */
 export function said(text: string): "first" | "last" | "bigger" | "smaller" | "remove" | undefined {
   const plain = text.trim().replace(/[.!?]+$/, ""), all = (Object.keys(SAID) as (keyof typeof SAID)[]).filter((k) => SAID[k].test(plain));
-  if (/^(?:who|what|which|where|when|why|how|is|are|did|do we|does)\b/i.test(plain)) return undefined;
+  // A question, "the newest first", or "it doesn't have to be that big".
+  if (/^(?:who|what|which|where|when|why|how|is|are|did|do we|does)\b|\w(?:est|iest) (?:first|last|at|on)\b|\b(?:not|isnt|isn't|doesnt|doesn't|dont have|don't have|shouldnt|shouldn't|neednt|needn't) (?:have to |need to )?(?:be )?/i.test(plain)) return undefined;
   return all.length > 1 ? undefined : (all[0] ?? (AWAY.test(plain) ? "remove" : undefined));
 }
 

@@ -54,6 +54,8 @@ npm test         # the Postgres test runs on PGlite, so no database is needed
 ## Known gaps
 
 - The questions scored 97% on development apps. The release test in `model` (`final.js`) has the latest scores.
+- That release test still fails (23 December): too many wrong answers in the shop and the demo, and pages are at 73%. `RESEARCH.md` in `model`, section 10, has the numbers.
+- `clauses.ts` and `beyond.ts` go by English words.
 - Only Clef-flash has been measured. `jev` and `gemini` follow their documentation but have never been called.
 - The small model (`packages/small`, `small.ts`) was tested on requests written by AI, on desktop only. Its weights come from `small/` in the `model` repo.
 - `@malleabo/ai/server` must stay out of browser builds. Its `browser` export has no exports on purpose, and `packages/ai/test/bundles.mjs` checks that such a build fails.

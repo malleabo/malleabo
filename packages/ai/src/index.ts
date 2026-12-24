@@ -73,6 +73,8 @@ const SCREEN = {
   clear: ["Wipe it: remove every widget and start again", "Remove everything"],
 } as const;
 type Screen = keyof typeof SCREEN;
+/** An empty page takes a word that says so. "log me out" isn't one. */
+const WIPES = /\b(?:all|every(?:thing|one)?|each|clear|clean|empty|blank|wipe|erase|reset|scratch|fresh|start (?:over|again|from)|begin again|nothing|bare|whole|entire|lot|rest)\b/i;
 const MOVES = {
   remove: ["Take one thing off the screen. They say it can go, is pointless, isn't wanted or isn't needed any more", "Remove"],
   bigger: ["Make one thing larger. They say it is too small, squashed or hard to read", "Make bigger:"],
@@ -571,7 +573,7 @@ function heeded(request: Request, { intent, target }: Record<string, Answer>): A
 }
 
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
-export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true; full?: true })[]; missing: number; absent: number; offTopic: number; /** The kind of widget they clearly name. */ named?: string } {
+export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true; full?: true; /** Nothing but showing it. */ shows?: true })[]; missing: number; absent: number; offTopic: number; /** The kind of widget they clearly name. */ named?: string } {
   const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { widget, target, screen } = answers, intent = heeded(request, answers);
   const asking = /^(show|see|display|give|what|how|where|who|when|which)\b/i.test(request.text.trim()), resizing = asking ? undefined : GROW.test(request.text) ? "bigger" : SHRINK.test(request.text) ? "smaller" : undefined;
   const shows = chance(intent, "show") * (resizing ? 0.1 : 1), other = chance(intent, "other"), missing = chance(widget, "missing"), raw = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0);
@@ -602,7 +604,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
     if (!said) { unlisted += p; continue; }
     // If just this is on the screen already, "what they mean isn't on the screen" speaks against it.
     if (tree.nodes.some((n) => n.type === type && Object.entries(said.props).every(([k, v]) => typeof v !== "string" || n.props[k] === v))) p *= 1 - ABSENT * chance(target, "(absent)");
-    options.push({ label: `Show ${name(type, said.props, def, true)}`, ops: [...show(type, said.props, request, target), ...also], p: p * said.p, type, props: said.props });
+    options.push({ label: `Show ${name(type, said.props, def, true)}`, ops: [...show(type, said.props, request, target), ...also], p: p * said.p, type, props: said.props, shows: true });
   }
   // A number and a chart of the same thing are one answer, not a tie. The likelier one speaks for both.
   const subject = (o: (typeof options)[number]) => { const v = variants(o.type!, catalog.widgets[o.type!]!)[1]; return v?.prop && o.props?.[v.prop] !== undefined ? `${v.prop}=${o.props[v.prop]}` : undefined; };
@@ -660,7 +662,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
   for (const [k, [, label]] of Object.entries(SCREEN) as [Screen, readonly [string, string]][]) {
     // "make it compact" sounds like making one thing smaller. If it isn't about any one thing, it is about the screen.
     const loose = k === "compact" ? chance(intent, "smaller") * (away + (that.length ? 0 : chance(target, "(that)"))) : 0;
-    const p = (chance(intent, "screen") + loose) * chance(screen, k);
+    const p = ((chance(intent, "screen") + loose) * chance(screen, k)) * (k === "clear" && !WIPES.test(request.text) ? 0.2 : 1);
     if (p < 0.02) continue;
     const ops: Op[] = k === "undo" ? [] : k === "clear" ? tree.nodes.filter((n) => !n.side).map((n) => ({ op: "remove", id: n.id })) : [{ op: "density", value: k === "compact" ? "compact" : "comfortable" }];
     options.push({ label, ops, p, ...(k === "undo" && { undo: true as const }) });
@@ -700,6 +702,15 @@ export function readings(request: Request & { /** The page that "it" means, in "
   };
 }
 
+/** "revenue as a line": about how a widget looks, so it is no question. */
+const restyles = (text: string, def: WidgetDef): boolean => /\b(?:as|into|to|instead of|rather than|switch|change|turn|make)\b/i.test(text) && choosable(def).some(([, spec]) => !range(spec) && spec.some((v) => typeof v === "string" && !/^(?:day|week|month|quarter|season|year|today|tomorrow|tonight|yesterday)/.test(v) && new RegExp(`\\b${words(v)}s?\\b`, "i").test(text)));
+
+/** A widget and what it can show: "key number (one number from the shop: revenue, orders)". */
+function shows(type: string, def: WidgetDef): string {
+  const values = variants(type, def).slice(1).map(({ prop, value }) => meaning(def, prop!, value!) ?? words(String(value)));
+  return `${titled(type, def)} (${def.about}${values.length ? `: ${values.join(", ")}` : ""})`;
+}
+
 /**
  * Asks the model about one request. Questions asked together influence each other, and whether a widget helps at all
  * is judged much better alone. So that is asked at the same time, but apart, unless they plainly want something else.
@@ -708,7 +719,7 @@ async function hear(request: Request, decide: Decider, whole?: string): Promise<
   const state = describeState(request, whole), widgets = Object.entries(request.catalog.widgets);
   const [answers, more] = await Promise.all([
     decide(state, questions(request)),
-    said(request.text) || !widgets.length ? {} : decide(state, { helps: { type: "noul", instructions: `The dashboard can only show these: ${widgets.map(([type, def]) => `${titled(type, def)} (${def.about})`).join("; ")}. Would seeing one of them give the user what they ask for? No if they want something done, such as sending, booking or changing a record. No if they want a reason, advice or a prediction, or information that none of these has.` } }),
+    said(request.text) || !widgets.length ? {} : decide(state, { helps: { type: "noul", instructions: `The dashboard can only show these: ${widgets.map(([type, def]) => shows(type, def)).join("; ")}. Would seeing one of them give the user what they ask for? No if they want something done, such as sending, booking or changing a record. No if they want a reason, advice or a prediction, or information that none of these has.` } }),
   ]);
   return { ...answers, ...more };
 }
@@ -739,7 +750,7 @@ function judge(request: Parameters<typeof readings>[0], answers: Record<string, 
   const tie = options.some((o) => o.target && top.target && o.target !== top.target && o.p >= top.p * TIE);
   if ((top.p < limits.act || (tie && guesses.length > 1)) && guesses.length) return { kind: "ask", options: guesses };
   // Showing something is only an answer if it tells them what they ask. Changing a widget that is there always is.
-  const helps = top.type === undefined || top.target !== undefined || (top.ops.length > 0 && top.ops.every((op) => op.op === "set")) ? 1 : answers.helps?.type === "noul" ? answers.helps.noul : 1;
+  const helps = !top.shows || (top.ops.length > 0 && top.ops.every((op) => op.op === "set")) || restyles(request.text, catalog.widgets[top.type!]!) ? 1 : answers.helps?.type === "noul" ? answers.helps.noul : 1;
   if (helps < HELPS.sure) {
     // "why did sales drop": a chart of sales doesn't say why, but may still be of use. So offer it.
     const offer = helps >= HELPS.offer || beyond(request.text) === "why" ? guesses.filter((o) => o.ops.length).slice(0, 2) : [];
