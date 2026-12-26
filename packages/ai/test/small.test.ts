@@ -97,3 +97,10 @@ it("knows which part of a longer request the verb belongs to", async () => {
   expect(await answer({ request: "the map", "part of": "hide the reviews and the map" })).toEqual(await answer({ request: "hide the map" }));
   expect(await interpret(ask("hide the map and the reviews"), async (state, asked) => { const text = (state as { request: string }).request; return smallModel(madeUp({ intent: /hide/.test(text) ? "remove" : "other" })).decide(state, asked); }, { act: 0, ask: 0 })).not.toMatchObject({ ops: [{ op: "insert" }] });
 });
+
+it("hands over what may be about the pages", async () => {
+  const node = { id: "map", type: "Map", size: "m" as const, props: {} }, paged = defineCatalog({ ...catalog, base: undefined, pages: { sales: { base: { density: "comfortable", nodes: [node] } }, stock: { base: { density: "comfortable", nodes: [node] } } } });
+  const eager = smallModel(madeUp({ intent: "show" })), here = { catalog: paged, tree: { ...tree, pills: ["sales", "stock"] } };
+  expect(await trySmall({ text: "where do i go to pack things", ...here }, eager)).toBeNull();
+  expect(await trySmall({ text: "anything nice from the customers", ...here }, eager)).not.toBeNull();
+});
