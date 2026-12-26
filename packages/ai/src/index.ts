@@ -6,7 +6,7 @@
  * into ops. The model never writes anything, so it can't ask for a widget or a value that doesn't exist.
  */
 import { beyond } from "./beyond.js";
-import { NAV, aboutPages, heedMenu, menuQuestions, respell, thisPage } from "./pages.js";
+import { NAV, aboutPages, going, heedMenu, menuQuestions, offPage, respell, thisPage } from "./pages.js";
 import { alone, chat, clausesOf, complete, pointing, said, upward } from "./clauses.js";
 import { changesPage, listPages, propose, type PageInfo, type Catalog, type Node, type Op, type PropSpec, type Size, type Tree, type Value, type WidgetDef } from "@malleabo/core";
 
@@ -357,7 +357,7 @@ const PILL = "(?:(?:menu|nav|navigation|sidebar|side bar) )?(?:pill|tab|button|l
 const HIDE = /\b(hide|remove|delete|drop|get rid of|take (away|out|off)|lose|ditch|kill|disable|turn off|unpin|(dont|don t|do not) (want|need)|no more|close)\b/;
 const OPEN = /\b(open|click|press|tap|go to|hit|select|take me to)\b/;
 const ADD = /\b(add|show|give me|enable|turn on|bring( back)?|create|want|need|pin|put|include|get)\b/;
-const FILLER = /\b(the|a|an|my|our|me|i|we|please|pls|plz|can|could|would|you|just|now|also|again|anymore|any more|and|for|to|from|of|in|on|out|away|off|back|sidebar|side bar|menu|navigation|all|every|both|page|pages|like|im|i m|with|it|at)\b/g;
+const FILLER = /\b(as well|too|the|a|an|my|our|me|i|we|please|pls|plz|can|could|would|you|just|now|also|again|anymore|any more|and|for|to|from|of|in|on|out|away|off|back|sidebar|side bar|menu|navigation|all|every|both|page|pages|like|im|i m|with|it|at)\b/g;
 
 /**
  * Requests that leave nothing to guess: a page, a pill, a widget or a setting by its own name, and what to do with
@@ -389,7 +389,7 @@ function exactSetting({ text, catalog, tree }: Request): Outcome | null {
 
 /** "low stock", "hide the world map", "put reviews first" */
 function exactWidget(request: Request): Outcome | null {
-  const { text, catalog, tree, place } = request, said = ` ${plainly(text)} `;
+  const { text, catalog, tree, place } = request, said = ` ${plainly(offPage(text))} `;
   if (barred(request) || NAV.test(said) || calledPages(request).length) return null;
   const named = Object.entries(catalog.widgets).filter(([type, def]) => !def.sides && said.includes(` ${plainly(titled(type, def))} `)), [one] = named;
   if (!one || named.length > 1) return null;
@@ -801,7 +801,7 @@ function joining({ catalog }: Request): (left: string, right: string) => boolean
 async function inTurn(request: Request, decide: Decider, limits: Limits): Promise<Outcome | null> {
   // Pages and places have ways of their own to name two things in one request.
   const whole = (text: string) => (pagesOf(request).length > 0 && NAV.test(text.replace(/\b(?:the|my|this|a) page\b/gi, ""))) || relationIn({ ...request, text }) !== undefined;
-  const clauses = clausesOf(request.text, joining(request)).map((c) => (whole(c.text) ? { ...c, units: [c.text] } : c));
+  const clauses = clausesOf(request.text, joining(request)).map((c) => (whole(c.text) || (pagesOf(request).length > 0 && going(c.text) && c.units.slice(1).every((u) => !VERB.test(u))) ? { ...c, units: [c.text] } : c));
   if (clauses.flatMap((c) => c.units).length < 2) return null;
   // "You know the page about visitors? Put that in my sidebar": the first half only says which page.
   if (clauses.some((c, i) => i > 0 && aboutPages(c.text) && POINTS.test(c.text) && !calledPages({ ...request, text: c.text }).length && ((!complete(clauses[i - 1]!.text) && !said(clauses[i - 1]!.text)) || /\bpage (?:for|about|on|with) (?:that|this|it|them)\b/i.test(c.text)))) return null;
@@ -884,6 +884,8 @@ async function single(request: Request, decide: Decider, limits: Limits, heard?:
 
   // "add orders and stock to my sidebar" is one request, unless a second verb says otherwise.
   if (whole.kind === "do" && whole.ops.length > 1 && whole.ops.every((op) => op.op === "pin" || op.op === "unpin") && !verbs) return whole;
+  // So is "where do i go to pack and send stuff".
+  if (whole.kind === "do" && whole.go !== undefined && going(request.text) && !verbs) return whole;
   // The model doesn't always hear two requests in "show reviews and hide the map". A second verb gives it away, and
   // settings hardly count as "things", as in "dark, and hide the visits". Trying costs little.
   const list = several >= 0.5 || verbs || (request.catalog.settings && chance(answers.intent, "screen") >= 0.3);

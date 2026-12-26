@@ -13,6 +13,9 @@ const HERE = new RegExp(`${ONTO.source}|\\b(?:top|bottom|end|start|foot) of (?:t
 const GOING = /\b(?:go(?:ing)? (?:back |over )?(?:to|there)|goto|open|opne|(?:take|get|bring|send) me|bring up|pull up|switch(?: back| over)? to|jump(?: back| over)?(?: to)?|back to|over to|head(?: back| over)? to|visit|navigate|where (?:do|can|would) i (?:go|do)|(?:need|want|like) to be (?:on|in))\b/i;
 /** Whether it may be about the pages at all. If not, the model isn't asked. */
 export const aboutPages = (text: string): boolean => { const said = text.replace(HERE, " "); return NAV.test(said) || GOING.test(said); };
+export const going = (text: string): boolean => GOING.test(text);
+/** Without "on this page", which is where everything goes anyway. */
+export const offPage = (text: string): string => text.replace(HERE, (some) => (ONTO.test(some) ? " " : some));
 const SPOT = /\b(?:top|bottom|first|last|end|start|above|below|under|before|after|up|down|higher|lower)\b/i;
 const AWAY = /\b(?:hide|remove|delete|drop|rid|lose|ditch|off|out|away|gone|without|(?:don'?t|do not) (?:want|need))\b/i;
 /** "keep this in my tabs": the page that is open. */

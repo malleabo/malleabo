@@ -32,6 +32,17 @@ it("hears a page by what it is for, when the main answers are torn", async () =>
   expect(seen).toEqual([{ request: "where do i go to see who still owes us" }]);
 });
 
+it("one page for two things to do there", async () => {
+  const { out } = await ask("where do i go to pay and refuel", { intent: { go: 1 } }, { go: 1 }, { accounts: 1 });
+  expect(out).toMatchObject({ kind: "do", go: "accounts" });
+  expect(out).not.toHaveProperty("unsure");
+});
+
+it("a widget by its name, on this page", async () => {
+  const never: Decider = () => Promise.reject(new Error("asked the model")), catalog = openPage(all, "harbour"), tree = { ...resolve(catalog, []).tree, nodes: [] };
+  for (const text of ["put the boat map on this page as well", "boat map on here too please"]) expect(await interpret({ text, catalog, tree }, never)).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "BoatMap" }] });
+});
+
 it("adding to the menu isn't sorting it", async () => {
   const { out } = await ask("can i have the boatyard page in the menu on the left", { intent: { order: 0.8, pin: 0.2 } }, { pin: 0.9, order: 0.1 }, { harbour: 1 });
   expect(out).toMatchObject({ kind: "do", ops: [{ op: "pin", page: "boatyard" }] });
