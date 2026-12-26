@@ -1,6 +1,9 @@
 {
   "name": "@malleabo/ai",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "description": "Turns what a user types into changes, with a decision model",
   "license": "MIT",
   "repository": {
@@ -30,6 +33,6 @@
     }
   },
   "dependencies": {
-    "@malleabo/core": "0.0.1"
+    "@malleabo/core": "0.1.0"
   }
 }

@@ -2,7 +2,7 @@
 
 An open source kit for apps that each user can reshape by asking. You ship a catalog of widgets. Each user's changes are stored as small JSON deltas and replayed over your app, so their edits survive your releases.
 
-Early scaffold: the API will change, and nothing is on npm yet.
+Early release: the API can change. The npm packages aren't published yet; run the [example app](examples/acme) from this repository.
 
 | Package | What it does |
 | --- | --- |
@@ -12,7 +12,7 @@ Early scaffold: the API will change, and nothing is on npm yet.
 | `@malleabo/small` | A 13 MB model that answers many requests in the browser. Optional. |
 | `@malleabo/postgres` | Delta storage in your own Postgres. |
 
-The landing page, docs and live demo are in the separate `website` repo.
+The [website](https://github.com/malleabo/website) has the landing page and [live demo](https://www.malleabo.com/). The [model repository](https://github.com/malleabo/model) has training code and evaluation data.
 
 ## Start here
 

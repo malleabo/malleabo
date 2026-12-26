@@ -1,6 +1,9 @@
 {
   "name": "@malleabo/core",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "description": "Catalog, delta format and resolver for malleable apps",
   "license": "MIT",
   "repository": {

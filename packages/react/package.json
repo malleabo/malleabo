@@ -1,6 +1,9 @@
 {
   "name": "@malleabo/react",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "description": "React renderer for Malleabo",
   "license": "MIT",
   "repository": {
@@ -19,8 +22,8 @@
     }
   },
   "dependencies": {
-    "@malleabo/ai": "0.0.1",
-    "@malleabo/core": "0.0.1"
+    "@malleabo/ai": "0.1.0",
+    "@malleabo/core": "0.1.0"
   },
   "peerDependencies": {
     "react": ">=18"

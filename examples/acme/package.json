@@ -7,9 +7,9 @@
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "@malleabo/ai": "0.0.1",
-    "@malleabo/core": "0.0.1",
-    "@malleabo/react": "0.0.1",
+    "@malleabo/ai": "0.1.0",
+    "@malleabo/core": "0.1.0",
+    "@malleabo/react": "0.1.0",
     "express": "^5.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

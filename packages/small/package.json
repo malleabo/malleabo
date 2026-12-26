@@ -1,8 +1,11 @@
 {
   "name": "@malleabo/small",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "description": "A small model that understands requests in the browser",
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/malleabo/malleabo.git",
@@ -10,7 +13,8 @@
   },
   "type": "module",
   "files": [
-    "model.bin"
+    "model.bin",
+    "LICENSE-APACHE"
   ],
   "exports": {
     "./model.bin": "./model.bin"
