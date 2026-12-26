@@ -134,7 +134,8 @@ const dockable = (catalog: Catalog) => Object.entries(catalog.widgets).filter(([
 
 /** Words that place one thing by another. They are exact, so there is no need to ask how. */
 const RELATIONS = {
-  swap: [/\b(swap|switch|trade|exchange)\b/i, ""],
+  // "swap the sales graph for visits" puts something else there.
+  swap: [/\b(swap|switch|trade|exchange)\b(?!.*\bfor\b)/i, ""],
   above: [/\b(above|on top of|over the)\b/i, "above"],
   below: [/\b(below|under|underneath|beneath)\b/i, "below"],
   before: [/\b(left of|before|in front of)\b/i, "to the left of"],
@@ -255,8 +256,8 @@ const TIE = 0.75;
 /** How much of the doubt goes to an action that the words name. */
 const HEED = 0.7;
 
-/** How likely a widget has to answer the question: below `offer` nothing is shown, below `sure` it is only offered. */
-const HELPS = { offer: 0.2, sure: 0.3 };
+/** How likely a widget has to answer the question: below `offer` nothing is shown, below `sure` it is only offered. From `clear` on, it is a request to see it. */
+const HELPS = { offer: 0.2, sure: 0.3, clear: 0.7 };
 
 /** How much "(absent)" counts against a widget that is there. */
 const ABSENT = 0.7;
@@ -286,15 +287,21 @@ function values(type: string, def: WidgetDef, answers: Record<string, Answer>): 
 }
 
 /** Adds a widget with these values, or changes the one that is there. */
-function show(type: string, props: Record<string, Value>, { catalog, tree, place }: Request, target: Answer | undefined): Op[] {
+function show(type: string, props: Record<string, Value>, { text, catalog, tree, place }: Request, target: Answer | undefined): Op[] {
   const def = catalog.widgets[type]!, subject = Object.keys(props).filter((p) => typeof props[p] === "string");
   const same = tree.nodes.filter((n) => n.type === type), there = same.find((n) => subject.every((p) => n.props[p] === props[p])) ?? same.find((n) => chance(target, n.id) >= 0.6);
   if (there) return Object.entries(props).filter(([p, v]) => there.props[p] !== v).map(([prop, value]) => ({ op: "set", id: there.id, prop, value }));
   const stem = [type, ...subject.map((p) => String(props[p]))].map(words).join(" ").replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+|-+$/g, "").slice(0, 26) || "widget";
   let id = stem;
   for (let n = 2; id === "start" || tree.nodes.some((x) => x.id === id); n++) id = `${stem}-${n}`;
-  return [{ op: "insert", id, type, ...(Object.keys(props).length && { props }), ...(place === "start" && { after: "start" }) }];
+  const size = arriving(text, def.sizes);
+  return [{ op: "insert", id, type, ...(size && { size }), ...(Object.keys(props).length && { props }), ...(place === "start" && { after: "start" }) }];
 }
+
+/** "a huge map", "make it really big": how something new should arrive. "one big number" only says what it is. */
+const LARGE = /\b(?:huge|massive|enormous|giant|(?:really|very|super|extra|nice(?: and)?|as) (?:big|large)|(?:a|the|my|make (?:it|that|them)) (?:big|large))\b(?! (?:number|figure|total|one|orders?|spend|cust|sale|deal))/i;
+const TINY = /\b(?:a|make (?:it|that|them)|really|very|nice(?: and)?) (?:small|tiny)\b(?! (?:number|figure|orders?|one))/i;
+const arriving = (text: string, sizes: readonly Size[]): Size | undefined => { const order = (["s", "m", "l"] as const).filter((x) => sizes.includes(x)); return LARGE.test(text) ? order.at(-1) : TINY.test(text) ? order[0] : undefined; };
 
 /** Words that are about size, even if the model hears "expand the orders tile" as wanting to see it. */
 const GROW = /\b(expand|enlarge|widen|stretch|grow|bigger|larger|wider|maximi[sz]e|blow up|full[- ]?(width|size|row|screen)|(whole|entire|full) (row|width))\b/i;
@@ -321,7 +328,7 @@ function moveOps(move: Move, node: Node, { catalog, tree, text }: Request): Op[]
   const nodes = tree.nodes.filter((n) => !n.side);
   if (move === "first") return nodes[0]?.id === node.id ? [] : [{ op: "move", id: node.id, after: "start" }];
   if (move === "last") return nodes.at(-1)?.id === node.id ? [] : [{ op: "move", id: node.id }];
-  const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizeNamed(text, sizes, node.size) ?? sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
+  const order = ["s", "m", "l"] as const, sizes = order.filter((s) => catalog.widgets[node.type]!.sizes.includes(s)), to = sizeNamed(text, sizes, node.size) ?? (move === "bigger" && LARGE.test(text) ? sizes.at(-1) : undefined) ?? sizes[sizes.indexOf(node.size) + (move === "bigger" ? 1 : -1)];
   return to && to !== node.size ? [{ op: "resize", id: node.id, size: to }] : [];
 }
 
@@ -363,7 +370,7 @@ const FILLER = /\b(as well|too|the|a|an|my|our|me|i|we|please|pls|plz|can|could|
  * Requests that leave nothing to guess: a page, a pill, a widget or a setting by its own name, and what to do with
  * it. No model needed. Anything more in the sentence, and it is the model's turn.
  */
-const exact = (request: Request): Outcome | null => exactPage(request) ?? exactSetting(request) ?? exactWidget(request);
+const exact = (request: Request): Outcome | null => exactScreen(request) ?? exactPage(request) ?? exactSetting(request) ?? exactWidget(request);
 /** The same for the parts of a longer request. "the map" is only clear next to others like it: in "hide the reviews and the map" it isn't. */
 function exactParts(request: Request, parts: readonly string[]): (Outcome | null)[] {
   const all = parts.map((text) => exact({ ...request, text })), bare = (i: number) => !VERB.test(parts[i]!);
@@ -411,6 +418,42 @@ function exactWidget(request: Request): Outcome | null {
 
 /** "go to orders" can only be the page. "open orders" may be a list of them. */
 const GO = /^(?:please |can you |could you )?(?:(?:go|goto|jump|switch|move)(?: back| over)?(?: to)?|(?:take|get|bring) me(?: back| over)? to|(?:lets |let s )?(?:go )?back to) (?:the |my |our )?(.+?)(?: page)?(?: (?:please|pls|plz))?$/;
+/** "undo that", "put it back how it was". Exact, because nothing is more annoying than an undo that asks what you mean. */
+const WAS = "(?:how|the way|like|as|what) (?:it|that|this|they|things|everything|the (?:page|screen|dashboard)) (?:was|were|used to be|looked|had been)";
+const THAT = "(?:that|this|it|(?:the |my |that )?(?:last|previous) (?:one|thing|change|bit|step|request|edit)|what (?:i|you) just did)";
+const UNDO = new RegExp(`^(?:${[
+  `(?:how do i |i (?:want|need) to |let me )?(?:un ?do|revert|reverse|cancel|scratch|forget|roll back|take back|never ?mind)(?: ${THAT})?(?: back)?`,
+  `(?:never ?mind|ctrl z|control z|cmd z|step back|(?:i )?(?:just )?changed my mind)`,
+  `(?:roll|take|turn|switch) ${THAT} back`,
+  `(?:go|step|take me) back(?: (?:one|a|1)(?: (?:step|change))?)?`,
+  `(?:put|change|bring|set|turn|switch|have|get|restore|return|reset|go)(?: (?:it|that|this|everything|things|them|those))?(?: back)?(?: to)? ${WAS}(?: .*)?`,
+  `(?:put|change|bring|set|turn|switch) (?:it|that|this|everything|things|them|those) back(?: again)?`,
+  `back to ${WAS}(?: .*)?`,
+  `(?:get|bring|give me|have|restore|put)(?: me)?(?: back)? what (?:i|you|we) (?:just )?(?:had|did|removed|deleted|hid|took (?:away|off|out)|changed|got rid of)(?: back)?`,
+  `(?:(?:go|revert|roll|switch|take me|get) )?(?:back )?(?:to )?(?:the |my )?(?:previous|last|old|earlier) (?:version|state|layout)(?: back)?`,
+  `(?:go |revert |back )+to the (?:version|one|state|layout) before(?: (?:that|this|it))?`,
+  `i ?(?:didn t|didnt|did not) (?:mean|want)(?: to do)? (?:that|to|it)(?: to happen)?`,
+  `i (?:liked|preferred|prefer|like) (?:it|that|this|the old one)(?: (?:more|better))? (?:before|${WAS})(?: (?:you|i) (?:did|changed) (?:that|it))?`,
+  `(?:it|that|this) (?:was|looked) (?:better|nicer|fine|good|ok|okay) (?:before|${WAS})(?: (?:that|this))?`,
+  `(?:that|this|it|you)(?: s| just|s)? (?:was |made |is )?(?:a mistake|wrong|worse|it worse|not what i (?:wanted|meant|asked(?: for)?))(?: at all)?`,
+].join("|")})$`);
+const OOPS = /^(?:(?:oops|whoops|oh|no|nope|wait|sorry|ah|argh|damn|hm+|hang on|hold on|actually|ok|okay|please|pls|and|so|can you|could you|can i|could i|would you|just|nah|my bad|wrong one|not that|mistake)(?: |$))*|(?: (?:please|pls|plz|sorry|again|thanks|my bad|quick|now|would you|will you|for me))*$/g;
+/** "take everything off" */
+const EMPTY = /^(?:(?:clear|wipe|empty|reset|erase|delete|remove|hide|scrap|bin|trash|clean)(?: out| off| up)? (?:it all|(?:all of )?(?:the |this |my )?(?:whole |entire )?(?:page|screen|dashboard|board|lot|thing)|all(?: of)? (?:it|this|that|the (?:widgets|tiles|cards|boxes|panels))|everything)(?: (?:off|away|out|here|on (?:here|the page|this page|the screen)|from (?:here|the page|the screen)))*|(?:take|get|throw|clear) (?:everything|it all|all of it|all of this|the lot) (?:off|away|out|down)(?: (?:the|this) (?:page|screen))?|get rid of (?:everything|it all|all of it|all of this|the lot)|(?:start|begin) (?:over|again|from scratch|from zero|fresh)|(?:i want (?:a|an) )?(?:blank|empty|clean) (?:page|screen|slate|canvas))$/;
+
+const BLANK = /\b(?:want|need|give me|just|back to|start (?:with|from)|nothing but) (?:\w+ ){0,3}?(?:blank|empty) (?:page|screen|slate|canvas|dashboard)\b/;
+
+/** Taking back the last change, or emptying the page. */
+function exactScreen({ text, tree, catalog }: Request): Outcome | null {
+  const parts = text.split(/[.,;!?\n]+/).map((t) => plainly(t).replace(OOPS, "").trim()).filter(Boolean), label = (k: Screen) => SCREEN[k][1];
+  if (!parts.length) return null;
+  // "pressed enter too early, reverse that"
+  if (parts.some((t) => UNDO.test(t)) && parts.every((t) => UNDO.test(t) || !(complete(t) || NAV.test(t)))) return { kind: "do", label: label("undo"), ops: [], undo: true, p: 1 };
+  if (!(parts.every((t) => EMPTY.test(t)) || (parts.some((t) => BLANK.test(t)) && parts.every((t) => BLANK.test(t) || !complete(t)))) || barred({ text, tree, catalog })) return null;
+  const ops: Op[] = tree.nodes.filter((n) => !n.side).map((n) => ({ op: "remove", id: n.id }));
+  return ops.length ? { kind: "do", label: label("clear"), ops, p: 1 } : { kind: "same", label: label("clear") };
+}
+
 const SEE = /^(?:please )?(?:open|go to|take me to|show(?: me)?|see) (?:the |my |our )?(.+?)(?: page)?(?: (?:please|pls))?$/;
 /** Whether a page's name is also something a widget shows. "show orders" may then be about the widget. */
 function shownToo({ catalog }: Request, page: PageInfo): boolean {
@@ -578,23 +621,50 @@ function reorder(request: Request, answers: Record<string, Answer>, called: stri
   return out;
 }
 
-/** What should happen, with more weight on what they say in so many words: "make the crew shifts bigger". */
-function heeded(request: Request, { intent, target }: Record<string, Answer>): Answer | undefined {
-  const move = intent?.type === "choice" && !NAV.test(request.text) && relationIn(request) === undefined ? said(request.text) : undefined;
-  // Only for a widget that is there. "orders bigger" may also mean: show them, large.
-  if (intent?.type !== "choice" || !move || chance(target, "(absent)") >= 0.5) return intent;
-  const lent = HEED * (1 - chance(intent, move) - chance(intent, "screen"));
-  return { ...intent, probabilities: Object.fromEntries(Object.entries({ [move]: 0, ...intent.probabilities }).map(([k, p]) => [k, k === move ? p + lent : k === "screen" ? p : p * (1 - HEED)])) };
+const SPACE = /\b(?:spac|room|breath|cramp|crowd|tight|squash|squish|squeez|dens|pack|gap|spread|clutter|air|close|apart|fit|undo|back|revert|mistake|blank|empt|clear|wip|everything|start|scratch)/i;
+
+/** What should happen, with more weight on what is clear from elsewhere. The model spreads its odds thin over so many actions. */
+function heeded(request: Request, { intent, target, helps, screen }: Record<string, Answer>, best: number, topic: number): Answer | undefined {
+  if (intent?.type !== "choice") return intent;
+  const { text } = request, placing = NAV.test(text) || relationIn(request) !== undefined, move = placing ? undefined : said(text);
+  // What they say in so many words: "make the crew shifts bigger". Only for a widget that is there. "orders bigger" may also mean: show them, large.
+  let to: string | undefined = move && chance(target, "(absent)") < 0.5 ? move : undefined;
+  // The next two only settle what the model leaves open.
+  const open = !move && !placing && Object.entries(intent.probabilities).every(([k, p]) => k === "show" || k === "screen" || p < 0.5);
+  // "are refunds getting worse" sounds like asking for advice, but a widget here answers it.
+  if (open && chance(intent, "screen") < 0.5 && helps?.type === "noul" && helps.noul >= HELPS.clear && topic >= 0.5 && sizeNamed(text, ["s", "m", "l"], "m") === undefined) to = "show";
+  // "let it breathe": about no widget, and clear about the screen.
+  else if (open && best < 0.35 && SPACE.test(text) && chance(intent, "show") < 0.5 && (Object.keys(SCREEN) as Screen[]).some((k) => chance(screen, k) >= 0.8)) to = "screen";
+  if (!to) return intent;
+  const lent = HEED * (1 - chance(intent, to) - (to === "screen" ? 0 : chance(intent, "screen")));
+  return { ...intent, probabilities: Object.fromEntries(Object.entries({ [to]: 0, ...intent.probabilities }).map(([k, p]) => [k, k === to ? p + lent : k === "screen" ? p : p * (1 - HEED)])) };
 }
+
+/** Readings that come to the same change are one answer, not rivals: "the last seven days", for the page or for its chart. */
+function together<O extends Suggestion>(options: O[]): O[] {
+  const out = new Map<string, O>();
+  for (const o of options.sort((a, b) => b.p - a.p)) {
+    const key = o.ops.length ? JSON.stringify([o.ops, o.go]) : o.label, same = out.get(key);
+    if (same) same.p = Math.min(1, same.p + o.p);
+    else out.set(key, o);
+  }
+  return [...out.values()].sort((a, b) => b.p - a.p);
+}
+/** "Show orders. Show orders, open" says it twice. */
+const labels = (all: readonly string[]): string => [...new Set(all)].filter((l, _, rest) => !rest.some((x) => x !== l && x.startsWith(`${l}, `))).join(". ");
 
 /** Every reading of the answers, likeliest first, and how likely it is that nothing should happen. */
 export function readings(request: Request & { /** The page that "it" means, in "add marketing and open it". */ it?: string }, answers: Record<string, Answer>): { options: (Suggestion & { type?: string; target?: string; props?: Record<string, Value>; stays?: true; full?: true; /** Nothing but showing it. */ shows?: true })[]; missing: number; absent: number; offTopic: number; /** The kind of widget they clearly name. */ named?: string } {
-  const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { widget, target, screen } = answers, intent = heeded(request, answers);
+  const { catalog, tree, last = [] } = request, options: ReturnType<typeof readings>["options"] = [], { widget, target, screen } = answers;
   const asking = /^(show|see|display|give|what|how|where|who|when|which)\b/i.test(request.text.trim()), resizing = asking ? undefined : GROW.test(request.text) ? "bigger" : SHRINK.test(request.text) ? "smaller" : undefined;
-  const shows = chance(intent, "show") * (resizing ? 0.1 : 1), other = chance(intent, "other"), missing = chance(widget, "missing"), raw = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0);
+  const missing = chance(widget, "missing"), raw = (type: string) => variants(type, catalog.widgets[type]!).reduce((s, v) => s + chance(widget, v.key), 0);
   // A sidebar draws votes from requests that never mention it. Those go to the other widgets.
   const unsaid = Object.entries(catalog.widgets).filter(([type, def]) => def.sides && !NAV.test(request.text) && !` ${plainly(request.text)} `.includes(` ${plainly(titled(type, def))} `)).map(([type]) => type), drawn = 0.9 * unsaid.reduce((s, type) => s + raw(type), 0);
   const likely = (type: string) => (unsaid.includes(type) ? raw(type) * 0.1 : drawn < 0.9 ? raw(type) / (1 - drawn) : raw(type)), best = Math.max(0, ...Object.keys(catalog.widgets).map(likely));
+  // "refunds", as a number or as a chart: two votes for one thing.
+  const votes = new Map<string, number>();
+  for (const [type, def] of Object.entries(catalog.widgets)) for (const { key, value } of variants(type, def)) if (value !== undefined) votes.set(String(value), (votes.get(String(value)) ?? 0) + chance(widget, key));
+  const intent = heeded(request, answers, best, Math.max(best, ...votes.values())), shows = chance(intent, "show") * (resizing ? 0.1 : 1), other = chance(intent, "other");
   const names = calledPages(request), called = (names.length === 1 ? names[0]!.id : undefined) ?? (request.it !== undefined && POINTS.test(request.text) ? request.it : !names.length && thisPage(request.text) && (["pin", "unpin", "order"] as const).reduce((s, k) => s + chance(intent, k), 0) >= 0.5 ? catalog.page : undefined);
   const sure = (id: string) => (called === undefined ? chance(answers.page, id) : called === id ? Math.max(0.9, chance(answers.page, id)) : 0), noPage = called === undefined && names.length < 2 && !ALL_PAGES.test(request.text) ? chance(answers.page, "(none)") : 0;
   // "whats failing" may not sound like a request, but a widget that clearly answers it says that it is one.
@@ -604,12 +674,14 @@ export function readings(request: Request & { /** The page that "it" means, in "
   const page = Object.entries(catalog.settings ?? {}).flatMap(([name, { values }]) => values.map((value) => ({ name, value, v: chance(answers[`setting:${name}`], String(value)) }))).filter(({ v }) => v >= 0.02);
   const setting = ({ name, value }: (typeof page)[number]): Op[] => (tree.settings?.[name] === value ? [] : [{ op: "setting", name, value }]);
   /** Settings named along with something else, as in "sales for the last 90 days". */
-  const clear = page.filter(({ v }) => v >= 0.6), also = clear.flatMap(setting);
+  const clear = page.filter(({ v }) => v >= 0.6), also = clear.filter(({ v }) => v >= 0.8).flatMap(setting);
   /** "put reviews first" may sound like the order of pages. If it names no page or menu, it is about the widgets here. */
   const stray = names.length || called !== undefined || NAV.test(request.text) ? 0 : chance(intent, "order");
   /** "orders above revenue" isn't about the top of the page, once it is clear which two they mean. */
   const relation = answers.mover && relationIn(request), two = relation ? (1 - chance(answers.near, "(none)")) * (1 - chance(answers.mover, "(none)")) : 0;
-  const wants = (move: Move) => chance(intent, move) * (move === "first" || move === "last" ? 1 - 0.9 * two : 1) + (move === resizing ? chance(intent, "show") - shows : 0) + (move === "first" || move === "last" ? stray * chance(answers.spot, move) : 0);
+  // "shrink the graph a bit" is about one thing, unless they say everything.
+  const one = (resizing !== undefined || ["bigger", "smaller"].includes(said(request.text) ?? "")) && (best >= 0.35 || POINTS.test(request.text)) && !WIPES.test(request.text) && !/\b(?:page|screen|dashboard|layout|gaps?|things)\b/i.test(request.text.replace(/\b(?:hogging|filling|eating|takes? up|taking up) .*?(?:page|screen|dashboard)\b/i, ""));
+  const wants = (move: Move) => chance(intent, move) * (move === "first" || move === "last" ? 1 - 0.9 * two : 1) + (move === resizing ? chance(intent, "show") - shows : 0) + (one && move === "smaller" ? 0.8 * chance(intent, "screen") * chance(screen, "compact") : 0) + (move === "first" || move === "last" ? stray * chance(answers.spot, move) : 0);
   let unlisted = 0;
 
   for (const [type, def] of Object.entries(catalog.widgets)) {
@@ -627,7 +699,9 @@ export function readings(request: Request & { /** The page that "it" means, in "
   for (const { o, about } of shown) if (about) o.p = shown.reduce((s, x) => s + (x.about === about ? x.p : 0), 0) - shown.filter((x) => x.about === about && x.p > (shown.find((y) => y.o === o)?.p ?? 0)).length * 1e-6;
   const sets = (some: typeof page, v: number) => {
     // "the last 90 days" may sound like showing something. If no widget fits, it is about the page.
-    const p = v * (chance(intent, "screen") + shows * (1 - best));
+    // "how much do i owe the staff this month" asks for more than another month.
+    const more = asking && answers.helps?.type === "noul" && answers.helps.noul < HELPS.offer && !/^(?:show|see|display|give)\b/i.test(request.text.trim());
+    const p = v * (chance(intent, "screen") + (more ? 0 : shows * (1 - best)));
     if (p >= 0.02) options.push({ label: some.map((s) => `Set ${words(s.name)} to ${words(String(s.value))}`).join(". "), ops: some.flatMap(setting), p });
   };
   if (clear.length) sets(clear, Math.min(...clear.map(({ v }) => v))); // "dark, last 90 days" sets both
@@ -636,7 +710,9 @@ export function readings(request: Request & { /** The page that "it" means, in "
   // A sidebar is always there, so it draws requests about things that aren't: "put products first" on an empty page.
   // It is only meant if they say so, or if no other widget fits.
   const others = (node: Node) => Math.max(0, ...Object.keys(catalog.widgets).filter((type) => type !== node.type).map(likely));
-  const aimed = (node: Node) => chance(target, node.id) * (node.side && others(node) >= 0.4 && !` ${plainly(request.text)} `.includes(` ${plainly(titled(node.type, catalog.widgets[node.type]!))} `) ? 0.1 : 1);
+  // "enlarge the busiest hours", which aren't here: the model then picks whatever looks most like them.
+  const star = best >= 0.5 ? Object.keys(catalog.widgets).find((type) => likely(type) === best) : undefined, gone = star !== undefined && !tree.nodes.some((n) => n.type === star);
+  const aimed = (node: Node) => chance(target, node.id) * (gone && !node.side && likely(node.type) < 0.75 * best ? 0.3 : 1) * (node.side && others(node) >= 0.4 && !` ${plainly(request.text)} `.includes(` ${plainly(titled(node.type, catalog.widgets[node.type]!))} `) ? 0.1 : 1);
   const onPage = tree.nodes.filter((n) => !n.side), away = onPage.length ? chance(target, "(absent)") + tree.nodes.reduce((s, n) => s + chance(target, n.id) - aimed(n), 0) : 1 - tree.nodes.reduce((s, n) => s + aimed(n), 0);
   for (const [type, def] of Object.entries(catalog.widgets))
     for (const [move, where] of [["first", "at the top"], ["last", "at the bottom"], ["bigger", "large"], ["smaller", "small"]] as const) {
@@ -652,8 +728,10 @@ export function readings(request: Request & { /** The page that "it" means, in "
     const both = 1 - chance(answers.near, "(none)"), sounds = (["first", "last", "bigger", "smaller"] as const).reduce((s, m) => s + chance(intent, m), 0) + (NAV.test(request.text) || names.length > 1 ? 0 : chance(intent, "order") + chance(intent, "pin")) + (asking ? 0 : chance(intent, "show"));
     options.push(...placings(request, answers, relation, that, chance(intent, "place") + sounds * both * 0.9));
   }
+  // "make it really big" is about what they just added, not about a sidebar they don't mention.
+  const beside = POINTS.test(request.text) && !NAV.test(request.text) && that.length === 1 && !that[0]!.side ? tree.nodes.filter((n) => n.side).reduce((s, n) => s + chance(target, n.id), 0) : 0;
   for (const node of tree.nodes) {
-    const on = aimed(node) + (that.includes(node) && (best < 0.5 || POINTS.test(request.text)) ? chance(target, "(that)") : 0), def = catalog.widgets[node.type]!;
+    const on = (beside && node.side ? 0 : aimed(node)) + (that.includes(node) ? beside : 0) + (that.includes(node) && (best < 0.5 || POINTS.test(request.text)) ? chance(target, "(that)") : 0), def = catalog.widgets[node.type]!;
     // "unpaid orders at the top" is a move and a filter. With two widgets of a kind, the value says which one, so leave it.
     const sole = chance(target, node.id) >= 0.5 && likely(node.type) >= 0.5 && tree.nodes.filter((n) => n.type === node.type).length === 1 ? values(node.type, def, answers)?.props : undefined;
     const filter = Object.entries(sole ?? {}).filter(([k, v]) => v !== "all" && node.props[k] !== v);
@@ -661,7 +739,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
     for (const move of Object.keys(MOVES) as Move[]) {
       if (sized && move === "smaller") continue; // "half width" ends up the same, bigger or smaller
       // "I don't need the orders tab" and "stock at the top of the sidebar" are about the pill, not the whole sidebar.
-      const p = (wants(move) + (sized && move === "bigger" ? wants("smaller") : 0)) * on * ((move === "remove" || move === "first" || move === "last") && node.side && called !== undefined ? 0.1 : 1), sets = move === "remove" ? [] : filter;
+      const p = (wants(move) + (sized && move === "bigger" ? wants("smaller") : 0)) * on * (node.side && (((move === "first" || move === "last") && called !== undefined) || (move === "remove" && (called !== undefined || !(NAV.test(request.text) || that.includes(node) || ` ${plainly(request.text)} `.includes(` ${plainly(titled(node.type, def))} `))))) ? 0.1 : 1), sets = move === "remove" ? [] : filter;
       if (p < 0.02) continue;
       const ops: Op[] = [...sets.map(([prop, value]) => ({ op: "set" as const, id: node.id, prop, value })), ...moveOps(move, node, request), ...(move === "remove" ? [] : also)];
       // "half the row" can make a small one bigger, whichever way the model heard it.
@@ -677,7 +755,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
   for (const [k, [, label]] of Object.entries(SCREEN) as [Screen, readonly [string, string]][]) {
     // "make it compact" sounds like making one thing smaller. If it isn't about any one thing, it is about the screen.
     const loose = k === "compact" ? chance(intent, "smaller") * (away + (that.length ? 0 : chance(target, "(that)"))) : 0;
-    const p = ((chance(intent, "screen") + loose) * chance(screen, k)) * (k === "clear" && !WIPES.test(request.text) ? 0.2 : 1);
+    const p = ((chance(intent, "screen") + loose) * chance(screen, k)) * ((k === "clear" && !WIPES.test(request.text)) || (one && (k === "compact" || k === "roomy")) ? 0.2 : 1);
     if (p < 0.02) continue;
     const ops: Op[] = k === "undo" ? [] : k === "clear" ? tree.nodes.filter((n) => !n.side).map((n) => ({ op: "remove", id: n.id })) : [{ op: "density", value: k === "compact" ? "compact" : "comfortable" }];
     options.push({ label, ops, p, ...(k === "undo" && { undo: true as const }) });
@@ -709,7 +787,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
     }
   const named = Math.max(0, ...page.map(({ v }) => v)), moved = (["first", "last", "bigger", "smaller"] as const).reduce((s, m) => s + wants(m), 0);
   return {
-    options: options.sort((a, b) => b.p - a.p),
+    options: together(options),
     ...(best >= 0.5 && { named: Object.keys(catalog.widgets).find((type) => likely(type) === best)! }),
     missing: (shows + lent) * missing * (1 - named) + moved * away * missing + unlisted + (["go", "pin", "unpin"] as const).reduce((s, m) => s + chance(intent, m), 0) * noPage * (1 - fits),
     absent: chance(intent, "remove") * away,
@@ -740,6 +818,8 @@ async function hear(request: Request, decide: Decider, whole?: string): Promise<
   ]);
   return { ...(pages.length ? heedMenu(request.text, pages, calledPages(request), { ...answers, ...menu }) : answers), ...more };
 }
+
+const STORY = /^(?:so )?(?:i|we)(?:\s?['’]?(?:m|ve|re)| have| am| are| got| run| work| only have)\b/i;
 
 /** What the questions are about. */
 export function describeState({ text, tree, catalog, about, last = [] }: Request, whole?: string) {
@@ -818,6 +898,8 @@ async function inTurn(request: Request, decide: Decider, limits: Limits): Promis
   let { tree, last } = request, go: string | undefined, it: string | undefined;
   const take = async (text: string, first?: ReturnType<Decider>): Promise<boolean> => {
     const one = await single({ ...request, text, tree, last, ...(it !== undefined && { it }) }, decide, limits, first);
+    // "I have a tiny laptop, can it all be tighter": a story may name something to see, but changes nothing that is here.
+    if (heard.length > 1 && STORY.test(text) && !said(text) && one.kind === "do" && one.ops.length && one.ops.every((op) => ["resize", "move", "density"].includes(op.op))) return true;
     if (one.kind === "same") { same.push(one.label); return true; }
     // "I don't need the map or the reviews. Take both away" is never about the whole page.
     if (one.kind === "do" && one.ops.length && pointing(text) && tree.nodes.length > 1 && !propose(request.catalog, [], one.ops, tree).nodes.some((n) => !n.side)) return false;
@@ -841,12 +923,13 @@ async function inTurn(request: Request, decide: Decider, limits: Limits): Promis
   }
   if (!done.length && same.length && !unsure.length) return { kind: "same", label: same.join(". ") };
   if (!done.length || (done.length === 1 && unsure.length && !clauses.slice(1).some((c) => complete(c.text)))) return null;
-  return { kind: "do", label: [...new Set(done.map((d) => d.label))].join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) };
+  return { kind: "do", label: labels(done.map((d) => d.label)), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) };
 }
 
 /** Works out what a request means for this user's screen. Nothing is changed or saved. */
 export async function interpret(typed: Request, decide: Decider, limits: Limits = LIMITS): Promise<Outcome> {
-  const request = spelled(typed);
+  const request = spelled(typed), whole = exactScreen(request);
+  if (whole) return whole;
   return (await inTurn(request, decide, limits)) ?? single(request, decide, limits);
 }
 
@@ -874,7 +957,7 @@ async function single(request: Request, decide: Decider, limits: Limits, heard?:
         if (one.ops.length) tree = propose(request.catalog, [], one.ops, tree);
       } else if (one.kind !== "same") unsure.push(parts[i]!);
     });
-    return { done, unsure, both: (): Outcome => ({ kind: "do", label: done.map((d) => d.label).join(". "), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) }) };
+    return { done, unsure, both: (): Outcome => ({ kind: "do", label: labels(done.map((d) => d.label)), ops: done.flatMap((d) => d.ops), p: Math.min(...done.map((d) => d.p)), ...(go !== undefined && { go }), ...(unsure.length && { unsure }) }) };
   };
   if (clear.length && clear.every((o) => o)) {
     const { done, unsure, both } = oneByOne(clear.map(() => null));
@@ -887,7 +970,7 @@ async function single(request: Request, decide: Decider, limits: Limits, heard?:
   // "add orders and stock to my sidebar" is one request, unless a second verb says otherwise.
   if (whole.kind === "do" && whole.ops.length > 1 && whole.ops.every((op) => op.op === "pin" || op.op === "unpin") && !verbs) return whole;
   // So is "where do i go to pack and send stuff".
-  if (whole.kind === "do" && whole.go !== undefined && going(request.text) && !verbs) return whole;
+  if (whole.kind === "do" && whole.go !== undefined && going(request.text) && (!verbs || /\b(?:that|the right) page\b/i.test(request.text))) return whole;
   // The model doesn't always hear two requests in "show reviews and hide the map". A second verb gives it away, and
   // settings hardly count as "things", as in "dark, and hide the visits". Trying costs little.
   const list = several >= 0.5 || verbs || (request.catalog.settings && chance(answers.intent, "screen") >= 0.3);

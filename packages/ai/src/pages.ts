@@ -52,6 +52,13 @@ export function heedMenu(text: string, pages: readonly Page[], called: readonly 
     else for (const k in p) p[k]! /= left;
     return { ...answers, intent: chosen(p) };
   }
+  if (!aboutPages(text)) {
+    // Nothing here is about pages, so what the model gave those goes to the rest. "reviews first" may sound like sorting them.
+    const p = { ...intent.probabilities }, fits = chance(answers.widget, "missing") < 0.5, idle = kinds.filter((k) => (k !== "order" || !SPOT.test(text)) && (k !== "go" || !called.length || fits)), left = 1 - idle.reduce((sum, k) => sum + (p[k] ?? 0), 0);
+    if (left < 0.4) return answers; // it is sure of itself
+    for (const k in p) p[k] = idle.includes(k as Kind) ? 0 : p[k]! / left;
+    return { ...answers, intent: chosen(p) };
+  }
   if (menu?.type !== "choice" || where?.type !== "choice") return answers;
   const p = Object.fromEntries(kinds.map((k) => [k, chance(menu, k)])) as Record<Kind, number>;
   const move = (from: Kind[], to?: Kind) => { for (const k of from) { if (to) p[to] += p[k]; p[k] = 0; } };

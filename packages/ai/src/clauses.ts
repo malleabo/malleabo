@@ -20,7 +20,7 @@ const FRONT = starts(`${DOES}|${NEEDS}|want|need`), DOING = starts(DOES), DROPPI
 const LEAD = new RegExp(`^${TELLS}${POLITE}(?:${DOES}|${NEEDS}|want|need)\\b`, "i");
 
 /** What should become of the names before it. */
-const PLACE = "(?:right |all the way |way |down |up |back )*(?:to|at|on|near|towards?|in) (?:the )?(?:very |page |screen )*(?:top|bott?om|end|start|front|back)\\b|(?:up|on) top\\b|(?:down|up)(?: (?:there|here|the page|a bit|below))?$|(?:first|last)(?: (?:thing|please|pls|too))*$|down (?:the|at the) bott?om|above everything|below everything|under everything";
+const PLACE = "(?:right |all the way |way |down |up |back )*(?:to|at|on|near|towards?|in) (?:the )?(?:very |page |screen )*(?:top|bott?om|end|start|front|back)\\b|(?:up|on) top\\b|(?:down|up)(?: (?:there|here|the page|a bit|below))?$|(?:first|last)(?: (?:thing|please|pls|too))*$|down (?:the|at the) bott?om|(?:above|over|before|below|under|underneath|beneath|after) (?:all |every)?(?:of )?(?:the )?(?:rest|others|everything(?: else)?|thing else|all else)\\b";
 const SIZE = "(?:way |much |a (?:bit|lot|little|touch) |even |too |so |really |nice and |super )*(?:big+er|larger|smaller|wider|narrower|huge|massive|tiny|enormous|full width|full size|half the size)\\b|(?:too|way|so|really|nice and) (?:big|small|large|wide|little)\\b|(?:shrink|shrunk|grow|enlarged)\\b|(?:hogging|eating|filling|swallowing)\\b|(?:takes?|taking)(?: up)? (?:too|so|half|all|loads|most)";
 const GONE = "(?<!going )(?:off|away|out|gone)(?: (?:here|the (?:page|screen|dashboard|board)|of (?:here|the way)|too|please|pls|completely|altogether|entirely|for now))*$";
 const HELPS = "(?:be|can|could|should|must|may|needs?|ought|has|have|goes|go|belongs?|is|are|isnt|isn't|arent|aren't|looks?|sits?|wants?|deserves?|gets?)";
@@ -28,7 +28,7 @@ const RESULT = new RegExp(`(?:^|\\s)(?:${PLACE}|${SIZE}|${GONE}|(?:can|could|sho
 /** Starts the shared ending: "are both too tiny", "can go", "at the top". */
 const ENDS = new RegExp(`\\s(?:both |all |each )?(?:${HELPS}\\s|${PLACE}|${SIZE}|${GONE})`, "i");
 const MODAL = new RegExp(`\\s${HELPS}\\s(?!of\\b)`, "i");
-const POINTING = /\b(?:(?:that|this|those|these) (?:list|chart|graph|table|thing|one|map|number|panel|tile|widget|box|card)s?|it|em|them|they|that one|the lot|(?:all|both) of (?:them|those|these)|all (?:two|three|four)|both(?= (?:off|away|out|of|to|at|big|small|large|go)|$)|(?:that|this|those|these)(?=$| (?:please|pls|on|off|away|out|to|at|up|down|here|a bit|big+er|larger|smaller|wider|huge)\b))\b/i;
+const POINTING = /\b(?:(?:that|this|those|these) (?:list|chart|graph|table|thing|one|map|number|panel|tile|widget|box|card)s?|it|em|them|they|that one|the lot|(?:all|both) of (?:them|those|these)|all (?:two|three|four)|both(?= (?:off|away|out|of|to|at|big|small|large|go)|$)|(?:that|this|those|these)(?=$| (?:please|pls|on|off|away|out|to|at|up|down|under|underneath|below|beneath|above|over|first|last|here|a bit|big+er|larger|smaller|wider|huge)\b))\b/i;
 /** Small talk, and what they say about themselves. */
 const CHAT = /^(?:hi|hiya|hey|hello|(?:good )?(?:morning|afternoon|evening)|thanks?|thank you|thx|ta|cheers|please|pls|ok|okay|right|sorry)(?: (?:there|all|team|so much|a lot|a million|you|again|in advance|please|a few things|everyone|mate|love))*$/i;
 const SELF = /^(?:so )?(?:i|im|i'm|i’m|i've|i’ve|ive|we|we're|we’re|my eyes)\b/i, ASKS = /^(?:so |also )?(?:can|could|would|should) (?!you\b|we\b|i\b|it\b|they\b|that\b)/i;
@@ -138,10 +138,10 @@ export const chat = (text: string): boolean => CHAT.test(text.trim());
 export const alone = (text: string): boolean => complete(text) || /^(?:who|what|which|where|when|how|is|are|do|does|did|have|has)/i.test(text.trim()) || text.trim().split(/\s+/).length > 3;
 
 const SAID = {
-  first: new RegExp("(?:to|at|on|near) (?:the )?(?:very |page |screen )*(?:top|start|front)\\b|\\b(?:up|on) top\\b|\\bfirst(?: (?:please|pls))?$", "i"),
-  last: new RegExp("(?:to|at|on|near|down) (?:the )?(?:very |page |screen )*(?:bott?om|end)\\b|\\blast(?: (?:please|pls))?$", "i"),
-  bigger: /\b(?:big+er|larger|wider|enlarge|expand|widen)\b(?! than)|\b(?:make|want|need|get|have)\b.*\b(?:huge|massive|enormous)\b|\btoo (?:small|tiny|little|narrow)\b/i,
-  smaller: /\b(?:smaller|narrower|shrink|shrunk|half the size|hogging)\b(?! than)|\b(?:too|way too|so|kinda|pretty|really|that) (?:big|large|wide|huge|massive)\b|\bsize down\b/i,
+  first: new RegExp("(?:to|at|on|near) (?:the )?(?:very |page |screen )*(?:top|start|front)\\b|\\b(?:up|on) top\\b|\\bfirst(?: (?:please|pls))?$|\\b(?:above|over|before) (?:all (?:of )?)?(?:the )?(?:rest|others|everything(?: else)?|all else)\\b", "i"),
+  last: new RegExp("(?:to|at|on|near|down) (?:the )?(?:very |page |screen )*(?:bott?om|end)\\b|\\blast(?: (?:please|pls))?$|\\b(?:below|under|underneath|beneath|after) (?:all (?:of )?)?(?:the )?(?:rest|others|everything(?: else)?|all else)\\b", "i"),
+  bigger: /\b(?:big+er|larger|wider|enlarge|expand|widen)\b(?! than)|\b(?:make|want|need|get|have|like)\b.*\b(?:huge|massive|enormous|giant|(?<!\b(?:so|too|that|as|how|less|this|not|be) )(?:big|large)(?! (?:order|spend|number|sale|cust)))\b|\btoo (?:small|tiny|little|narrow)\b/i,
+  smaller: /\b(?:smaller|narrower|shrink|shrunk|half the size|hogging)\b(?! than)|\b(?:too|way too|kinda|pretty|that) (?:big|large|wide|huge|massive)\b|(?<!\b(?:make|want|need|have|like)\b.*)\b(?:so|really) (?:big|large|wide|huge|massive)\b|\bsize down\b/i,
 };
 const AWAY = new RegExp(`^${TELLS}${POLITE}(?:hide|remove|delete|ditch|lose|bin|chuck|scrap|dump|kill|axe|get rid of|drop|(?:do not|don't|don’t|dont|no longer) (?:need|want)|take\\b.*\\b(?:off|away|out|down))\\b|\\b(?:can|could|should|may) (?:just |now )?(?:go|leave|disappear)(?: (?:now|too|please|pls|thanks|away|completely))*$|\\sgone$`, "i");
 /** The one thing they say in so many words should happen to a widget that is there. Undefined if they say none, or several. */

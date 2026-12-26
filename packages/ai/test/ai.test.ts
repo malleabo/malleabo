@@ -154,7 +154,7 @@ it("changes the whole screen", async () => {
 });
 
 it("offers guesses when it isn't sure, and declines when it has no idea", async () => {
-  const out = await run("the thing", { intent: { show: 0.5, remove: 0.45 }, widget: { "Kpi: visits": 0.5, missing: 0.3 }, target: { rev: 0.7, orders: 0.2 } });
+  const out = await run("the thing", { helps: 0.5, intent: { show: 0.5, remove: 0.45 }, widget: { "Kpi: visits": 0.5, missing: 0.3 }, target: { rev: 0.7, orders: 0.2 } });
   expect(out.kind).toBe("ask");
   expect(out.kind === "ask" && out.options.map((o) => o.label)).toEqual(["Remove Key number, revenue", "Show Key number, visits"]);
   expect(await run("poem", { intent: "other" })).toEqual({ kind: "cant", reason: "off-topic" });
@@ -187,7 +187,7 @@ it("hears a second request by its verb, even if the model doesn't", async () => 
   const script: Script = { "show stock": { intent: "show", widget: "LowStock" }, "hide orders": { intent: "remove", target: "orders" } };
   expect(await run("show stock and hide orders", { intent: "remove", target: "orders", several: 0.3 }, { script })).toMatchObject({ kind: "do", ops: [{ op: "insert", type: "LowStock" }, { op: "remove", id: "orders" }] });
   // Heard, but not clear: better to say so than to leave it out.
-  expect(await run("show stock and hide orders", { intent: "remove", target: "orders" }, { script: { ...script, "show stock": { intent: { show: 0.2 }, widget: "LowStock" } } })).toMatchObject({ kind: "do", ops: [{ op: "remove", id: "orders" }], unsure: ["show stock"] });
+  expect(await run("show stock and hide orders", { intent: "remove", target: "orders" }, { script: { ...script, "show stock": { helps: 0.5, intent: { show: 0.2 }, widget: "LowStock" } } })).toMatchObject({ kind: "do", ops: [{ op: "remove", id: "orders" }], unsure: ["show stock"] });
 });
 
 it("two parts that make the same change don't clash", async () => {
