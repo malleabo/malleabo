@@ -33,9 +33,12 @@ it("hears a page by what it is for, when the main answers are torn", async () =>
 });
 
 it("one page for two things to do there", async () => {
-  const { out } = await ask("where do i go to pay and refuel", { intent: { go: 1 } }, { go: 1 }, { accounts: 1 });
-  expect(out).toMatchObject({ kind: "do", go: "accounts" });
-  expect(out).not.toHaveProperty("unsure");
+  for (const text of ["where do i go to pay and refuel", "where do i go to pack and send stuff"]) {
+    const { out, seen } = await ask(text, { intent: { go: 1 } }, { go: 1 }, { accounts: 1 });
+    expect(out).toMatchObject({ kind: "do", go: "accounts" });
+    expect(out).not.toHaveProperty("unsure");
+    expect(seen).toEqual([{ request: text }]);
+  }
 });
 
 it("a widget by its name, on this page", async () => {

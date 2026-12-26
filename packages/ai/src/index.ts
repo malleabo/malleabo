@@ -805,6 +805,8 @@ async function inTurn(request: Request, decide: Decider, limits: Limits): Promis
   if (clauses.flatMap((c) => c.units).length < 2) return null;
   // "You know the page about visitors? Put that in my sidebar": the first half only says which page.
   if (clauses.some((c, i) => i > 0 && aboutPages(c.text) && POINTS.test(c.text) && !calledPages({ ...request, text: c.text }).length && ((!complete(clauses[i - 1]!.text) && !said(clauses[i - 1]!.text)) || /\bpage (?:for|about|on|with) (?:that|this|it|them)\b/i.test(c.text)))) return null;
+  // "where do i go to pack and send stuff": two things to do on one page.
+  if (pagesOf(request).length && clauses.slice(1).every((c, i) => /\b(?:where (?:do|can|would|should) i|page (?:where|to|for|about))\b/i.test(clauses[0]!.text) && !VERB.test(c.text) && /^\s*(?:and|or|n|&)\s*$/i.test(request.text.slice(request.text.indexOf(clauses[i]!.text) + clauses[i]!.text.length, request.text.indexOf(c.text))))) return null;
   const listen = (text: string) => {
     const part = { ...request, text }, first = exact(part) ? undefined : hear(part, decide, alone(text) ? undefined : request.text);
     first?.catch(() => {}); // reported when it is used
