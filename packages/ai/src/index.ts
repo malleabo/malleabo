@@ -6,6 +6,7 @@
  * into ops. The model never writes anything, so it can't ask for a widget or a value that doesn't exist.
  */
 import { beyond } from "./beyond.js";
+import { NAV, aboutPages, heedMenu, menuQuestions, respell, thisPage } from "./pages.js";
 import { alone, chat, clausesOf, complete, pointing, said, upward } from "./clauses.js";
 import { changesPage, listPages, propose, type PageInfo, type Catalog, type Node, type Op, type PropSpec, type Size, type Tree, type Value, type WidgetDef } from "@malleabo/core";
 
@@ -329,8 +330,6 @@ const POINTS = /\b(it|that|those|these|them|this(?! (week|month|year|quarter|mor
 
 const plainly = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-const NAV = /\b(sidebar|side bar|menu|navigation|nav|tabs?|pages?|pills?|chips?|shortcuts?)\b/i;
-
 /** What they typed, in plain words, without the names of widgets: "low stock" isn't the page called Stock. */
 function pageWords(request: Request): string {
   const names = pagesOf(request).map((p) => plainly(p.name));
@@ -343,6 +342,14 @@ function pageWords(request: Request): string {
 function calledPages(request: Request): PageInfo[] {
   const said = pageWords(request);
   return pagesOf(request).filter((p) => said.includes(` ${plainly(p.name)} `));
+}
+
+/** Fixes typos in the names of pages. A name is exact, so a slip in it would turn something clear into a guess. */
+function spelled<R extends Request>(request: R): R {
+  const pages = pagesOf(request);
+  if (!pages.length) return request;
+  const { widgets, settings = {} } = request.catalog, known = new Set(plainly([...Object.entries(widgets).flatMap(([type, def]) => [titled(type, def), shows(type, def)]), ...Object.values(settings).flatMap((x) => x.values.map(String)), ...pages.flatMap((x) => [x.name, x.about ?? ""])].join(" ")).split(" "));
+  return { ...request, text: respell(request.text, pages.map((x) => x.name), (word) => known.has(word)) };
 }
 
 /** What people call the thing in the sidebar that opens a page. */
@@ -402,6 +409,8 @@ function exactWidget(request: Request): Outcome | null {
   return ops.length ? { kind: "do", label: label(MOVES[move][1]), ops, p: 1 } : { kind: "same", label: label(MOVES[move][1]) };
 }
 
+/** "go to orders" can only be the page. "open orders" may be a list of them. */
+const GO = /^(?:please |can you |could you )?(?:(?:go|goto|jump|switch|move)(?: back| over)?(?: to)?|(?:take|get|bring) me(?: back| over)? to|(?:lets |let s )?(?:go )?back to) (?:the |my |our )?(.+?)(?: page)?(?: (?:please|pls|plz))?$/;
 const SEE = /^(?:please )?(?:open|go to|take me to|show(?: me)?|see) (?:the |my |our )?(.+?)(?: page)?(?: (?:please|pls))?$/;
 /** Whether a page's name is also something a widget shows. "show orders" may then be about the widget. */
 function shownToo({ catalog }: Request, page: PageInfo): boolean {
@@ -414,8 +423,8 @@ function exactPage(request: Request): Outcome | null {
   if (!pages.length) return null;
   const bare = said.replace(/^(the|my) /, "").replace(/ (please|pls)$/, "").replace(/ (page|tab)$/, ""), page = pages.find((p) => plainly(p.name) === bare);
   if (page && page.id !== request.catalog.page) return { kind: "do", label: `Open ${page.name}`, ops: opening(page), go: page.id, p: 1 };
-  const wanted = SEE.exec(said)?.[1], seen = pages.find((p) => plainly(p.name) === wanted);
-  if (seen && !shownToo(request, seen)) return seen.id === request.catalog.page ? { kind: "same", label: `Open ${seen.name}` } : { kind: "do", label: `Open ${seen.name}`, ops: opening(seen), go: seen.id, p: 1 };
+  const to = GO.exec(said)?.[1], wanted = to ?? SEE.exec(said)?.[1], seen = pages.find((p) => plainly(p.name) === wanted);
+  if (seen && (to !== undefined || !shownToo(request, seen))) return seen.id === request.catalog.page ? { kind: "same", label: `Open ${seen.name}` } : { kind: "do", label: `Open ${seen.name}`, ops: opening(seen), go: seen.id, p: 1 };
 
   const names = named.map((p) => plainly(p.name)).join("|"), all = /\b(all|every)\b/.test(said) || /\bthe (pills|tabs|chips)$/.test(said);
   const phrase = new RegExp(names ? `\\b(?:${names})(?: (?:and|the|page|${names}))* ${PILL}\\b|\\b${PILL} (?:for|to|of|called|named|that says) (?:the |my )?(?:${names})\\b(?: (?:and|the|${names}))*` : `\\b(?:pill|tab|chip)s?\\b`);
@@ -431,6 +440,9 @@ function exactPage(request: Request): Outcome | null {
   return able.length ? { kind: "do", label: pillLabel(does, able), ops: able.map((p) => ({ op: does, page: p.id })), p: 1 } : { kind: "cant", reason: "locked" };
 }
 const pillLabel = (op: "pin" | "unpin", pages: readonly PageInfo[]) => `${op === "pin" ? "Add" : "Take"} ${pages.map((p) => p.name).join(", ").replace(/, ([^,]*)$/, " and $1")} ${op === "pin" ? "to" : "out of"} the sidebar`;
+
+/** "remove all the tabs". Not "my sister does all the orders, so that page can go". */
+const ALL_PAGES = /\b(?:all|every)(?: \w+){0,2} (?:pages?|tabs?|pills?|chips?|links?|buttons?|items?|shortcuts?|entries|menu|of (?:them|it))\b|\b(?:them|it) all\b|\beverything\b/i;
 
 const SPAN: Record<Size, number> = { s: 3, m: 6, l: 12 };
 
@@ -541,7 +553,10 @@ function reorder(request: Request, answers: Record<string, Answer>, called: stri
   const pages = pillsOf(pagesOf(request)), now = request.tree.pills ?? [], out: Suggestion[] = [], title = (id: string) => pages.find((p) => p.id === id)!.name;
   const pins = (order: string[]): Op[] => steps(now, order).map(({ id, after }) => ({ op: "pin", page: id, after }));
   const add = (label: string, order: string[], p: number) => { if (p >= 0.02) out.push({ label, ops: pins(order), p }); };
-  const spot = (name: string) => chance(answers.spot, name), order = chance(answers.intent, "order");
+  // "Today as the very last tab": one page and one end, in so many words.
+  const said = plainly(request.text), top = /\b(?:first|top)\b/.test(said), bottom = /\b(?:last|bottom|end)\b/.test(said);
+  const end = called.length === 1 && top !== bottom && (BY_ALL.test(said) || !/\b(?:above|below|under|before|after|over|swap|switch|to last|second)\b/.test(said)) ? (top ? "first" : "last") : undefined;
+  const spot = (name: string) => (end ? (name === end ? Math.max(0.9, chance(answers.spot, name)) : 0) : chance(answers.spot, name)), order = chance(answers.intent, "order");
   // "orders below stock" names two pages and a place, whatever else it sounds like.
   const place = pair ? (["order", "first", "last", "go"] as const).reduce((s, m) => s + chance(answers.intent, m), 0) : order;
   // "stock at the top of the sidebar" may sound like moving the whole sidebar.
@@ -580,8 +595,8 @@ export function readings(request: Request & { /** The page that "it" means, in "
   // A sidebar draws votes from requests that never mention it. Those go to the other widgets.
   const unsaid = Object.entries(catalog.widgets).filter(([type, def]) => def.sides && !NAV.test(request.text) && !` ${plainly(request.text)} `.includes(` ${plainly(titled(type, def))} `)).map(([type]) => type), drawn = 0.9 * unsaid.reduce((s, type) => s + raw(type), 0);
   const likely = (type: string) => (unsaid.includes(type) ? raw(type) * 0.1 : drawn < 0.9 ? raw(type) / (1 - drawn) : raw(type)), best = Math.max(0, ...Object.keys(catalog.widgets).map(likely));
-  const names = calledPages(request), called = (names.length === 1 ? names[0]!.id : undefined) ?? (request.it !== undefined && POINTS.test(request.text) ? request.it : undefined);
-  const sure = (id: string) => (called === undefined ? chance(answers.page, id) : called === id ? Math.max(0.9, chance(answers.page, id)) : 0), noPage = called === undefined ? chance(answers.page, "(none)") : 0;
+  const names = calledPages(request), called = (names.length === 1 ? names[0]!.id : undefined) ?? (request.it !== undefined && POINTS.test(request.text) ? request.it : !names.length && thisPage(request.text) && (["pin", "unpin", "order"] as const).reduce((s, k) => s + chance(intent, k), 0) >= 0.5 ? catalog.page : undefined);
+  const sure = (id: string) => (called === undefined ? chance(answers.page, id) : called === id ? Math.max(0.9, chance(answers.page, id)) : 0), noPage = called === undefined && names.length < 2 && !ALL_PAGES.test(request.text) ? chance(answers.page, "(none)") : 0;
   // "whats failing" may not sound like a request, but a widget that clearly answers it says that it is one.
   // The same goes for "add reviews here", which sounds like adding a page but names none.
   const fits = Math.max(0, best - 0.5) * 2, lentOther = other < 0.7 ? other * fits : 0, lent = lentOther + (chance(intent, "go") + chance(intent, "pin")) * noPage * fits;
@@ -668,7 +683,7 @@ export function readings(request: Request & { /** The page that "it" means, in "
     options.push({ label, ops, p, ...(k === "undo" && { undo: true as const }) });
   }
   // "add orders and stock to my sidebar", or all of them
-  const several = names.length ? names : /\b(all|every|everything)\b/i.test(request.text) ? pagesOf(request) : [];
+  const several = names.length ? names : ALL_PAGES.test(request.text) ? pagesOf(request) : [];
   for (const info of pagesOf(request)) {
     const { id, name: title, pinned, movable } = info;
     const go = chance(intent, "go") * sure(id), pin = chance(intent, "pin") * sure(id);
@@ -717,11 +732,13 @@ function shows(type: string, def: WidgetDef): string {
  */
 async function hear(request: Request, decide: Decider, whole?: string): Promise<Record<string, Answer>> {
   const state = describeState(request, whole), widgets = Object.entries(request.catalog.widgets);
-  const [answers, more] = await Promise.all([
+  const pages = pagesOf(request);
+  const [answers, more, menu] = await Promise.all([
     decide(state, questions(request)),
     said(request.text) || !widgets.length ? {} : decide(state, { helps: { type: "noul", instructions: `The dashboard can only show these: ${widgets.map(([type, def]) => shows(type, def)).join("; ")}. Would seeing one of them give the user what they ask for? No if they want something done, such as sending, booking or changing a record. No if they want a reason, advice or a prediction, or information that none of these has.` } }),
+    pages.length && aboutPages(request.text) ? decide({ ...(request.about && { app: request.about }), request: request.text }, menuQuestions(pages)) : {},
   ]);
-  return { ...answers, ...more };
+  return { ...(pages.length ? heedMenu(request.text, pages, calledPages(request), { ...answers, ...menu }) : answers), ...more };
 }
 
 /** What the questions are about. */
@@ -786,6 +803,8 @@ async function inTurn(request: Request, decide: Decider, limits: Limits): Promis
   const whole = (text: string) => (pagesOf(request).length > 0 && NAV.test(text.replace(/\b(?:the|my|this|a) page\b/gi, ""))) || relationIn({ ...request, text }) !== undefined;
   const clauses = clausesOf(request.text, joining(request)).map((c) => (whole(c.text) ? { ...c, units: [c.text] } : c));
   if (clauses.flatMap((c) => c.units).length < 2) return null;
+  // "You know the page about visitors? Put that in my sidebar": the first half only says which page.
+  if (clauses.some((c, i) => i > 0 && aboutPages(c.text) && POINTS.test(c.text) && !calledPages({ ...request, text: c.text }).length && ((!complete(clauses[i - 1]!.text) && !said(clauses[i - 1]!.text)) || /\bpage (?:for|about|on|with) (?:that|this|it|them)\b/i.test(c.text)))) return null;
   const listen = (text: string) => {
     const part = { ...request, text }, first = exact(part) ? undefined : hear(part, decide, alone(text) ? undefined : request.text);
     first?.catch(() => {}); // reported when it is used
@@ -824,7 +843,8 @@ async function inTurn(request: Request, decide: Decider, limits: Limits): Promis
 }
 
 /** Works out what a request means for this user's screen. Nothing is changed or saved. */
-export async function interpret(request: Request, decide: Decider, limits: Limits = LIMITS): Promise<Outcome> {
+export async function interpret(typed: Request, decide: Decider, limits: Limits = LIMITS): Promise<Outcome> {
+  const request = spelled(typed);
   return (await inTurn(request, decide, limits)) ?? single(request, decide, limits);
 }
 

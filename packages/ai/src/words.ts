@@ -23,6 +23,7 @@ const stems = (text: string) => new Set((text.toLowerCase().match(/[a-z]{2,}|\d+
  * build and test your setup before you choose a model. It understands "hide orders", not "I'm sick of orders".
  */
 export const matchWords: Decider = async (state, questions) => {
+  if (questions.menu) return {}; // it has answered that already, along with the rest
   const text = typeof state === "object" && state && "request" in state ? String(state.request).toLowerCase() : "", words = stems(text);
   let said = words;
   const overlap = (about: string) => [...stems(about)].filter((w) => said.has(w)).length;

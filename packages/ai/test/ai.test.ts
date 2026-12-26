@@ -26,6 +26,7 @@ const scripted = (script: Script) => {
   const decide: Decider = async (state, qs) => {
     asked.push(qs);
     const picks = script[(state as { request: string }).request] ?? {}, out: Record<string, Answer> = {};
+    if (qs.menu && !picks.menu) return {}; // then the main answers count
     for (const [key, q] of Object.entries(qs)) {
       const pick = picks[key];
       if (q.type === "noul") out[key] = { type: "noul", noul: typeof pick === "number" ? pick : key === "helps" ? 0.95 : 0.05 };

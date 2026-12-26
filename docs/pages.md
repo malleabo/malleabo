@@ -52,8 +52,10 @@ If you lock a page later, edits users made to it are kept but not shown, and are
 
 These work without more setup:
 
-- "open orders", "back to the overview"
+- "open orders", "back to the overview", "go to oders": a page's name needs no model, even with a typo
+- "where do i go to pack and send stuff", "bring up the page for my accountant": found by the page's `about`, so say there what people do on it
 - "add marketing to my sidebar", "add orders and stock", "add all the pages", "hide the orders pill" (or tab, button, link, chip: these need no model)
+- "keep this page in my menu", "take this one off the list on the left"
 - "put stock first in my sidebar", "move orders below stock", "swap orders and stock", "sort the menu by name"
 - "put the sidebar on the right", "hide the sidebar"
 

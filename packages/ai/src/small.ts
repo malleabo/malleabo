@@ -2,6 +2,7 @@
  * A small model that runs where the user is: no server, no key, a few milliseconds. It knows less than a hosted
  * decision model, so it is asked first and only counts when it is sure. The `model` repo trains it.
  */
+import { NAV } from "./pages.js";
 import type { Ask, Here } from "./ask.js";
 import { beyond } from "./beyond.js";
 import { interpret, type Answer, type Decider, type Outcome, type Question, type Request } from "./index.js";
@@ -33,7 +34,6 @@ interface Read { whole: Float32Array; words: Float32Array[] }
 const SCREENS = ["compact", "roomy", "undo", "clear"];
 /** Words about the time or the looks. If the app has settings for those, half an answer would be a wrong one. */
 const SETS = /\b(days?|weeks?|weekly|months?|monthly|quarters?|years?|yearly|today|yesterday|since|theme|colou?rs?|mode|darke?r?|lighte?r?|bright(er)?)\b/;
-const NAV = /\b(sidebar|side bar|menu|navigation|nav|tabs?|pages?|pills?)\b/;
 const LISTS = /\b(and|then|plus)\b/;
 /** Commas list things in "reviews, map, low stock", but not in "too tiny, enlarge it". */
 const several = (text: string) => { const parts = text.split(/[,;]/).map((t) => t.trim()).filter(Boolean); return LISTS.test(text) || (parts.length > 1 && parts.every((t) => t.split(/\s+/).length <= 4 && !/\b(it|this|that|these|those|too|please|thanks|hey|hi|ok|no|yes)\b/.test(t))); };
@@ -161,7 +161,7 @@ export function smallModel(buffer: ArrayBuffer): SmallModel {
 
   const decide: Decider = async (state, questions) => {
     const about = state as { request: string; "part of"?: string }, { intent, widget, target } = questions;
-    if (questions.helps) return {}; // it can't tell, and only acts when it is sure of the rest
+    if (questions.helps || questions.menu) return {}; // it can't tell, and only acts when it is sure of the rest
     if (intent?.type !== "choice" || widget?.type !== "choice" || questions.mover) throw new Beyond();
     // "the map", in "hide the reviews and the map"
     const said = (about["part of"] !== undefined && !VERB.test(about.request.toLowerCase()) ? (VERB.exec(about["part of"].toLowerCase())?.[1] ?? "") : "") + about.request, low = plainly(said);
